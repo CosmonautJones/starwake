@@ -37,6 +37,7 @@ Ships handle like Rocket League cars in a pod-race tunnel:
 - **Near misses** with rocks and rivals top up your boost.
 - Setbacks stay short: stuns are capped and you can't be stun-locked, and respawns never put you ahead of where you were.
 - **Music that follows the race**: the soundtrack starts sparse on the grid and rises into Go, then builds as you speed up, boost, go supersonic or close on a rival. Lead the race and a melody joins in; on the last lap the key lifts and a lead line kicks in; crossing the line plays a short fanfare.
+- **Set-pieces**: on Shatterfield's final lap, the broken freighter outside the tube goes critical as you close on it: a warning beacon, charges down the hull, then the reactor blows with a shockwave and the hulk tumbles away burning. It plays off your own ship, so everyone gets the show.
 - **Wall sparks**: grind the tunnel wall and sparks pour off the contact point, for every ship. **Big boost pads** hit with a shockwave ring, a flash and a punch of speed.
 
 ### Ghosts and replays
@@ -80,7 +81,7 @@ Every course has bronze, silver and gold target times, scaled to the number of l
 | Wormhole | Difficulty | Character |
 | --- | --- | --- |
 | Corona Run | Easy | A wide tube of long arcs past a ringed gas giant, narrowing through an orbital station |
-| Shatterfield | Medium | Asteroids drifting through the tunnel around a broken freighter |
+| Shatterfield | Medium | Asteroids drifting through the tunnel around a broken freighter, whose reactor blows as you pass it on the final lap |
 | Ice Veil | Hard | A narrow tube of tight vertical turns, ice shards and a minefield |
 | Rift Forks | Medium | Rock spines split the tube three times: a wide safe channel, or a tight one with a big boost pad and mines |
 | Helix Braid | Hard | The tube doubles back and twists a full turn round itself a few metres apart: rivals flash past on the other side of the wall |
@@ -156,6 +157,7 @@ vendor/three/         Three.js r187 (MIT) + bloom post-processing addons
 - **The wormhole** is a tube round the course spline whose radius varies along the lap (pinches narrow it through stations and tight bends). Each physics step finds the ship's place on the line by hill-climbing from the last one, capped at how far the ship could have flown, pushes it back inside the wall, and counts progress as distance along the line, so laps, positions and gates need no checkpoints. The cap is what lets Helix Braid pass within metres of itself: courses declare their intentional close passes (`crossings`) and split channels (`splits`), and the course check still fails accidental ones.
 - **The daily run** is generated from the date with a seeded RNG (no `Math.sin`, so every browser gets identical control points), checked with the same rules as the built-in courses, and re-seeded until it passes.
 - **Adaptive music.** The race track is a step sequencer of nine layers on their own gains. Intensity (speed, boost, supersonic, rival gap) fades layers and opens a filter; last lap, leading and finish change the arrangement on bar lines, supersonic on beats.
+- **Set-pieces** are cosmetic and local too: each client times its own off the ship it is watching (js/flight/setpieces.js for the timing, js/space/setpieceView.js for the look), and they only play with props outside the tube wall, so physics and multiplayer never see them.
 - **Ghosts and replays** are cosmetic and local: ghosts are stored compactly (about 12 KB per minute, 320 KB budget), and replays read a 7-second rolling buffer of every ship, so the shared simulation is never paused or slowed in multiplayer.
 - **Medal times** come from the course itself (length, obstacle density and bend load), calibrated against AI runs, so they work for generated courses too.
 - **One seeded world.** Every rock, pod and mine is placed from the course or arena id with a seeded RNG and indexed in a spatial grid used for collisions, laser raycasts and AI look-ahead.
@@ -173,6 +175,7 @@ node tools/check-courses.mjs 200     #   … or more daily dates
 node tools/flight-sim.mjs normal 2   # headless race with weapons: every preset, every course, AI must finish
 node tools/flight-sim.mjs normal 1 daily   # just today's daily run
 node tools/replay-sim.mjs            # ghost record/pack/delta, replay buffer and highlight bounds
+node tools/setpiece-sim.mjs          # set-pieces: course data, final-lap timing, AI runs on Shatterfield
 node tools/career-sim.mjs            # medal targets on every course incl. generated ones, XP, unlocks, saves
 node tools/assist-sim.mjs            # hands-off, flailing and backwards pilots must still finish a lap
 node tools/battle-sim.mjs normal 180 # headless battle: bots in every arena, kills/deaths/crash stats

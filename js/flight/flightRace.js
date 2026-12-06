@@ -32,6 +32,8 @@ import { clamp, damp, hashString, mulberry32 } from '../core/util.js';
 import { ReplayDirector } from './replay.js';
 import { GhostRun } from '../space/ghostView.js';
 import { Cockpit } from '../space/cockpit.js';
+import { createSetpieces } from './setpieces.js';
+import { buildSetpieceViews } from '../space/setpieceView.js';
 
 const FIXED_DT = 1 / 120;
 const COUNTDOWN = 3;
@@ -112,6 +114,14 @@ export class FlightRace {
     this.speedFx = this.mode === 'attract' ? null : new SpeedFX(this.scene, this.camera, { quality: this.quality, reduceMotion: !!this.settings.reduceMotion, level: this.settings.speedEffects });
     // Sparks pouring off any ship grinding the tunnel wall (race only).
     this.scrapeFx = this.battle ? null : new ScrapeSparks(this.scene, { quality: this.quality });
+    // Set-pieces (race only): scripted spectacle timed to the ship you're watching. Cosmetic
+    // and local to each client, like the boost pad effects, so nothing is synced.
+    this.setpieces = this.battle ? [] : createSetpieces(this.def, { laps: this.laps, length: this.course.length });
+    this.setpieceViews = this.setpieces.length ? buildSetpieceViews(this.setpieces, {
+      scene: this.scene, course: this.course, items: this.world.items, views: this.itemViews, camera: this.camera,
+      fx: { sparks: this.sparks, explosions: this.explosions, shatter: this.shatter, speedFx: this.speedFx },
+      quality: this.quality, reduceMotion: !!this.settings.reduceMotion, emit: (ev) => this.onEvent(ev),
+    }) : [];
     this.weapons = new WeaponSystem(this.world);
     this.weaponView = new WeaponView(this.scene, this.weapons, { quality: this.quality });
 
@@ -1194,6 +1204,7 @@ export class FlightRace {
     if (this.padFlash) { this.padFlash.t += dt; if (this.padFlash.t > 0.8) this.padFlash = null; }
     if (this.state === 'racing') this._passBys(dt);
     this.debris.update(dt, this.camera, { bounds: this._debrisBounds });
+    this._updateSetpieces(dt);
     if (this.speedFx && this.focus) {
       const fs = this.focus.sim, racingNow = this.state === 'racing';
       let wallPoint = null, wallNormal = null;
@@ -1218,6 +1229,17 @@ export class FlightRace {
     this.hzViews?.update(dt, this.camera);
     if (this.dust) this.dust.update(dt, this.camera.position, this.focus?.sim.vel || _v.set(0, 0, 0));
     this.sky.update(this.camera, dt);
+  }
+
+  /** Run the course set-pieces off the focus ship's lap (they never start in a replay or before the go). */
+  _updateSetpieces(dt) {
+    if (!this.setpieceViews.length) return;
+    const f = this.focus?.sim, L = this.course.length;
+    const s = f ? {
+      lap: f.lap, lapFrac: clamp(f.dist / L - f.lap, 0, 1), speed: Math.max(0, f.forwardSpeed || 0),
+      racing: this.state === 'racing' && !this.replays?.playing, finished: !!f.finished,
+    } : null;
+    for (const { sp, view } of this.setpieceViews) view.update(dt, sp.update(dt, s));
   }
 
   /**
@@ -1496,6 +1518,7 @@ export class FlightRace {
     for (const r of this.ringViews) { this.scene.remove(r.g); r.g.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); }
     this.tunnel?.dispose();
     this.hzViews?.dispose();
+    for (const { view } of this.setpieceViews || []) view.dispose();
     this.debris?.dispose();
     this.speedFx?.dispose();
     this.padViews?.dispose();
