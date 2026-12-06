@@ -8,7 +8,8 @@
     "check": "node tools/check-courses.mjs",
     "sim": "node tools/flight-sim.mjs",
     "test": "node tools/stamp-version.mjs --check && node tools/check-courses.mjs && node tools/flight-sim.mjs normal 1 && node tools/assist-sim.mjs && node tools/drift-sim.mjs && node tools/battle-sim.mjs normal 120 && node tools/replay-sim.mjs && node tools/test-net.mjs && node tools/career-sim.mjs",
-    "stamp": "node tools/stamp-version.mjs"
+    "stamp": "node tools/stamp-version.mjs",
+    "playtest": "node tools/playtest.mjs"
   },
   "keywords": [],
   "author": "",
@@ -18,5 +19,8 @@
     "ws": "^8.22.1"
   },
   "type": "module",
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
 }
