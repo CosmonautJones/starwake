@@ -466,11 +466,13 @@ export class Screens {
           ${teamLine ? `<p class="team-line">${teamLine}</p>` : ''}
           ${badges.length ? `<p class="badges">${badges.map((b) => `<span>${b}</span>`).join('')}</p>` : ''}
           ${resultsPanel(career)}
-          <table class="standings">
-            <thead><tr>${head}</tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-          <div class="row">
+          <div class="standings-wrap">
+            <table class="standings">
+              <thead><tr>${head}</tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+          <div class="row results-actions">
             ${mode === 'multi'
               ? (isHost ? '<button class="primary" data-act="lobby" autofocus>Back to lobby</button>' : '<p class="note waiting">Waiting for the host to return to the lobby…</p>') + '<button data-act="leave" data-sound="back">Leave</button>'
               : `<button class="primary" data-act="again" autofocus>${battle ? 'Fight again' : 'Race again'}</button><button data-act="hangar">Hangar</button><button data-act="menu" data-sound="back">Main menu</button>`}

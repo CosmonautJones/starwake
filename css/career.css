@@ -99,7 +99,9 @@
   .res-career { grid-template-columns: 1fr; }
 }
 @media (max-height: 760px) {
-  .res-career { padding: 12px 16px; margin-bottom: 10px; }
+  .res-career { padding: 12px 16px; margin-bottom: 10px; gap: 8px 18px; }
+  .xp-items { font-size: 12.5px; margin-bottom: 6px; }
+  .res-unlocks { padding-top: 8px; }
   .medal.xl { width: 50px; height: 50px; }
   .medal-targets { padding: 8px 14px 6px; }
 }
