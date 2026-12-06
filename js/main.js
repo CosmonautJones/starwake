@@ -371,6 +371,7 @@ class App {
         break;
       case 'setpiece':
         // Course set-pieces (js/flight/setpieces.js): the freighter's reactor going critical.
+        // (The station salute's shells play as explosion events.)
         if (e.phase === 'alarm') { a.play('missileWarn'); hud?.flash('Freighter reactor critical', 1800, 'warn'); }
         else if (e.phase === 'blast') this.input.rumble(0.9 * (1 - (e.distance || 0) * 0.6), 420);
         break;

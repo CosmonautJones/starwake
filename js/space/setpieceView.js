@@ -3,11 +3,16 @@
 // Freighter breach: the broken freighter outside Shatterfield's tube vents sparks and its
 // reactor glows on every lap. On the final lap a warning beacon strobes, charges chain
 // down the hull, the reactor blows (fireball, shockwave, flying plates) and the hulk is
-// flung off, tumbling and burning. Everything is cosmetic and local to this client.
+// flung off, tumbling and burning.
+//
+// Station salute: on the final lap, shells burst in a spiral around the outside of the tube
+// just past the station, each a little further on, in the course's accent colours.
+//
+// Everything is cosmetic and local to this client.
 
 import * as THREE from 'three';
 import { glowTexture } from '../craft/craftMaterials.js';
-import { FREIGHTER, FREIGHTER_POINTS } from '../flight/setpieces.js';
+import { FREIGHTER, FREIGHTER_POINTS, SALUTE } from '../flight/setpieces.js';
 
 // Flying plates use Shatter, not Debris: Debris keeps its chunks inside the tube, and the
 // freighter sits outside it, so its pieces would be pulled through the wall.
@@ -209,10 +214,70 @@ export class FreighterBreachView {
   }
 }
 
+export class StationSaluteView {
+  /**
+   * @param {import('../flight/setpieces.js').StationSalute} sp
+   * @param {object} o  course, colors (THREE.Color[]), fx: { sparks, explosions }, camera,
+   *   quality, reduceMotion, emit
+   */
+  constructor(sp, o) {
+    this.sp = sp;
+    this.course = o.course;
+    this.colors = o.colors && o.colors.length ? o.colors : [new THREE.Color('#5ee7ff'), new THREE.Color('#ffc94a')];
+    this.fx = o.fx;
+    this.camera = o.camera;
+    this.quality = o.quality || 'high';
+    this.reduceMotion = !!o.reduceMotion;
+    this.emit = o.emit || (() => {});
+    this.spin = 0.4;
+  }
+
+  /** Where shell i bursts: a spiral around the outside of the tube, marching down the course. */
+  shellPos(i, out = new THREE.Vector3()) {
+    const L = this.course.length;
+    const u = this.sp.at + (30 + i * SALUTE.spacing) / L;
+    const f = this.course.frameAt(u);
+    const a = this.spin + i * 2.39996;    // golden angle: no two shells line up
+    const r = this.course.tunnelRadiusAt(u) + 16;
+    return out.copy(f.pos).addScaledVector(f.R, Math.cos(a) * r).addScaledVector(f.U, Math.sin(a) * r);
+  }
+
+  update(dt, beats) {
+    for (const b of beats) {
+      if (b.type === 'start') this.emit({ type: 'setpiece', kind: this.sp.kind, phase: 'salute' });
+      else if (b.type === 'shell') this._shell(b.index);
+    }
+  }
+
+  _shell(i) {
+    const fx = this.fx;
+    const p = this.shellPos(i).clone();
+    if (this.camera && this.camera.position.distanceTo(p) > 1400) return;
+    const c = this.colors[i % this.colors.length];
+    const big = i === SALUTE.shells - 1;
+    fx.explosions.spawn({ position: p, size: (big ? 2.6 : 1.3) * (this.reduceMotion ? 0.7 : 1), color: c });
+    // The star: sparks thrown out in every direction, drifting slightly away from the tube.
+    const f = this.course.frameAt(this.sp.at + (30 + i * SALUTE.spacing) / this.course.length);
+    _d.subVectors(p, f.pos).normalize().multiplyScalar(6);
+    const n = (this.quality === 'low' ? 14 : 30) * (big ? 2 : 1);
+    fx.sparks.emit(p, _d, n, c, { spread: big ? 70 : 46, size: big ? 2.4 : 1.8, life: big ? 1.6 : 1.2 });
+    if (i % 2 === 0 || big) {
+      const dist = this.camera ? Math.min(1, this.camera.position.distanceTo(p) / 900) : 0;
+      this.emit({ type: 'explosion', size: big ? 0.5 : 0.22, distance: dist });
+    }
+  }
+
+  dispose() {}
+}
+
 /** Build the views for a race's set-pieces. Returns [] when a course has none or its prop is missing. */
-export function buildSetpieceViews(setpieces, { scene, course, items, views, fx, camera, quality, reduceMotion, emit }) {
+export function buildSetpieceViews(setpieces, { scene, course, items, views, fx, camera, quality, reduceMotion, emit, colors }) {
   const out = [];
   for (const sp of setpieces) {
+    if (sp.kind === 'stationSalute') {
+      out.push({ sp, view: new StationSaluteView(sp, { course, colors, fx, camera, quality, reduceMotion, emit }) });
+      continue;
+    }
     if (sp.kind !== 'freighterBreach') continue;
     // The freighter is the wreck placed closest to the set-piece's lap fraction.
     let best = null, bd = Infinity;

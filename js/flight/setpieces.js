@@ -9,7 +9,24 @@
 //
 // A course opts in with a `setpieces` list on its definition:
 //   setpieces: [{ kind: 'freighterBreach', at: 0.36 }]
-// `at` is the lap fraction of the prop it plays on (the freighter for freighterBreach).
+// `at` is the lap fraction where it plays: the freighter for freighterBreach, the station you
+// fly through for stationSalute.
+//
+// Kinds:
+//   freighterBreach  a wreck's reactor blows as you pass it on the final lap
+//   stationSalute    a station you thread fires a fireworks salute on the final lap
+
+/** Every kind a course may ask for. */
+export const SETPIECE_KINDS = ['freighterBreach', 'stationSalute'];
+
+/**
+ * True once the focus ship is on its final lap, not yet past `at` (by lateBy), and due there
+ * within `lead` seconds at its current speed (a slow ship is judged at minSpeed).
+ */
+function approaching(sp, s, { lead, lateBy, minSpeed }) {
+  if (!s || !s.racing || s.finished || s.lap < sp.laps - 1 || s.lap >= sp.laps || s.lapFrac > sp.at + lateBy) return false;
+  return ((sp.at - s.lapFrac) * sp.length) / Math.max(minSpeed, s.speed || 0) <= lead;
+}
 
 /** Beats of the freighter breach, seconds after it triggers. */
 export const FREIGHTER = {
@@ -40,7 +57,7 @@ export const FREIGHTER_POINTS = {
 export function setpiecesFor(def) {
   if (!def || !Array.isArray(def.setpieces)) return [];
   return def.setpieces
-    .filter((s) => s && s.kind === 'freighterBreach' && Number.isFinite(s.at))
+    .filter((s) => s && SETPIECE_KINDS.includes(s.kind) && Number.isFinite(s.at))
     .map((s) => ({ kind: s.kind, at: ((s.at % 1) + 1) % 1 }))
     .sort((a, b) => a.at - b.at);
 }
@@ -88,8 +105,7 @@ export class FreighterBreach {
     const beats = this._beats;
     beats.length = 0;
     if (this.phase === 'idle') {
-      if (s && s.racing && !s.finished && s.lap >= this.laps - 1 && s.lap < this.laps
-        && s.lapFrac <= this.at + FREIGHTER.lateBy && this.eta(s.lapFrac, s.speed) <= FREIGHTER.lead) {
+      if (approaching(this, s, FREIGHTER)) {
         this.phase = 'alarm';
         this.t = 0;
         beats.push({ type: 'alarm' });
@@ -125,7 +141,62 @@ export class FreighterBreach {
   }
 }
 
+/** Beats of the station salute, seconds after it triggers. */
+export const SALUTE = {
+  /** The first shells burst this long before you reach the station. */
+  lead: 1.4,
+  /** Shells, one every `every` seconds; each bursts a little further down the tube. */
+  shells: 12,
+  every: 0.2,
+  /** Metres down the tube between one shell and the next (they light the way out). */
+  spacing: 26,
+  /** Seconds the last sparks hang before it's over. */
+  linger: 3,
+  lateBy: 0.02,
+  minSpeed: 45,
+};
+
+/**
+ * Station salute: on the final lap, as you thread the station, its crews fire a ring of
+ * fireworks around the tube that marches on ahead of you. Pure light: the shells burst
+ * outside the tube wall, so nothing gets in your way.
+ */
+export class StationSalute {
+  constructor({ at, laps, length }) {
+    this.kind = 'stationSalute';
+    this.at = at;
+    this.laps = Math.max(1, laps | 0);
+    this.length = Math.max(1, length);
+    /** 'idle' | 'firing' | 'done' */
+    this.phase = 'idle';
+    this.t = 0;
+    this._shell = 0;
+    this._beats = [];
+  }
+
+  /**
+   * Same inputs as FreighterBreach.update().
+   * @returns {Array<{ type: 'start'|'shell'|'done', index?: number }>}
+   */
+  update(dt, s) {
+    const beats = this._beats;
+    beats.length = 0;
+    if (this.phase === 'idle') {
+      if (!approaching(this, s, SALUTE)) return beats;
+      this.phase = 'firing';
+      this.t = 0;
+      beats.push({ type: 'start' });
+    } else if (this.phase === 'done') return beats;
+    else this.t += Math.max(0, dt || 0);
+    while (this._shell < SALUTE.shells && this.t >= this._shell * SALUTE.every) beats.push({ type: 'shell', index: this._shell++ });
+    if (this.t >= (SALUTE.shells - 1) * SALUTE.every + SALUTE.linger) { this.phase = 'done'; beats.push({ type: 'done' }); }
+    return beats;
+  }
+}
+
 /** Build the runtime set-pieces for a course. */
 export function createSetpieces(def, { laps, length }) {
-  return setpiecesFor(def).map((s) => new FreighterBreach({ at: s.at, laps, length }));
+  return setpiecesFor(def).map((s) => s.kind === 'stationSalute'
+    ? new StationSalute({ at: s.at, laps, length })
+    : new FreighterBreach({ at: s.at, laps, length }));
 }
