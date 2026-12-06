@@ -1,6 +1,6 @@
 {
   "name": "starwake",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Starwake — arcade WebGL space racing with a craft hangar and multiplayer lobbies",
   "main": "index.js",
   "scripts": {
