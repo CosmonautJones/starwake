@@ -5,11 +5,16 @@
 import * as THREE from 'three';
 import { clamp, mulberry32 } from '../core/util.js';
 
+// fire / missile were cut to 60% in 0.12.0: the pack spent most of every lap shooting, and
+// racers were wrecked more than once a lap (see tools/wreck-sim.mjs).
 export const AI_SKILL = {
-  easy: { gain: 2.2, throttle: 0.82, fire: 0.25, spread: 0.08, missile: 0.15, react: 0.5, boost: 0.15, gates: 0.35, corner: 0.8, risk: 0.1 },
-  normal: { gain: 2.8, throttle: 0.93, fire: 0.45, spread: 0.05, missile: 0.45, react: 0.3, boost: 0.55, gates: 0.7, corner: 1, risk: 0.35, drift: 0.5 },
-  hard: { gain: 3.4, throttle: 1, fire: 0.85, spread: 0.018, missile: 0.8, react: 0.15, boost: 1, gates: 0.95, corner: 1.2, risk: 0.6, drift: 1 },
+  easy: { gain: 2.2, throttle: 0.82, fire: 0.15, spread: 0.08, missile: 0.09, react: 0.5, boost: 0.15, gates: 0.35, corner: 0.8, risk: 0.1 },
+  normal: { gain: 2.8, throttle: 0.93, fire: 0.27, spread: 0.05, missile: 0.27, react: 0.3, boost: 0.55, gates: 0.7, corner: 1, risk: 0.35, drift: 0.5 },
+  hard: { gain: 3.4, throttle: 1, fire: 0.5, spread: 0.018, missile: 0.48, react: 0.15, boost: 1, gates: 0.95, corner: 1.2, risk: 0.6, drift: 1 },
 };
+
+/** At most this many AI shoot at one racer at a time (races and battles alike). */
+export const MAX_ON_TARGET = 2;
 
 const _inv = new THREE.Quaternion(), _l = new THREE.Vector3(), _t = new THREE.Vector3(), _a = new THREE.Vector3();
 const _b = new THREE.Vector3(), _f = new THREE.Vector3(), _u = new THREE.Vector3();
@@ -176,15 +181,24 @@ export class FlightAI {
     // --- Combat.
     inp.fire = false;
     inp.missile = false;
-    let target = null, tDist = Infinity;
+    // Spread the fire: a rival that two other AI are already shooting at is left alone, and one
+    // with a single attacker counts as further away, so nobody gets focused down by the pack.
+    // A racer just back from a wreck is left alone too (see ShipSim.comeback).
+    let target = null, tDist = Infinity, best = Infinity;
     for (const s of ships) {
       if (s.id === this.ship.id || s.sim.dead || s.sim.ghost > 0 || !s.connected || (this.ship.team != null && s.team === this.ship.team)) continue;
+      if (s.sim.comeback > 0) continue;
       _a.subVectors(s.sim.pos, sim.pos);
       const d = _a.length();
       if (d > 650) continue;
       if (_a.divideScalar(d).dot(fwd) < 0.93) continue;
-      if (d < tDist) { tDist = d; target = s; }
+      let on = 0;
+      for (const o of ships) if (o !== this.ship && o.ai && o.ai !== this && o.ai.target === s.id) on++;
+      if (on >= MAX_ON_TARGET) continue;
+      const score = d * (1 + on * 0.75);
+      if (score < best) { best = score; tDist = d; target = s; }
     }
+    this.target = target ? target.id : null;
     if (this.shootItem && this.shootItem.alive) {
       inp.aimDir.subVectors(this.shootItem.pos, sim.pos).normalize();
       inp.fire = sim.heat < 0.85 && inp.aimDir.dot(fwd) > 0.9;

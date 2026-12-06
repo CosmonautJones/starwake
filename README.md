@@ -36,6 +36,7 @@ Ships handle like Rocket League cars in a pod-race tunnel:
 - **Dodge**: a quick sideways barrel roll that also knocks away incoming lasers, with a short cooldown.
 - **Near misses** with rocks and rivals top up your boost.
 - Setbacks stay short: stuns are capped and you can't be stun-locked, and respawns never put you ahead of where you were.
+- Fewer wrecks: in a race at most two AI shoot at the same racer, weapons hit a bit softer than in battles, shields come back sooner, and for 8 seconds after a respawn the AI leave you alone and anything that does hit you hits at half strength.
 - **Music that follows the race**: the soundtrack starts sparse on the grid and rises into Go, then builds as you speed up, boost, go supersonic or close on a rival. Lead the race and a melody joins in; on the last lap the key lifts and a lead line kicks in; crossing the line plays a short fanfare.
 - **Set-pieces**: on Shatterfield's final lap, the broken freighter outside the tube goes critical as you close on it: a warning beacon, charges down the hull, then the reactor blows with a shockwave and the hulk tumbles away burning. It plays off your own ship, so everyone gets the show.
 - **Wall sparks**: grind the tunnel wall and sparks pour off the contact point, for every ship. **Big boost pads** hit with a shockwave ring, a flash and a punch of speed.
@@ -176,6 +177,7 @@ node tools/flight-sim.mjs normal 2   # headless race with weapons: every preset,
 node tools/flight-sim.mjs normal 1 daily   # just today's daily run
 node tools/replay-sim.mjs            # ghost record/pack/delta, replay buffer and highlight bounds
 node tools/setpiece-sim.mjs          # set-pieces: course data, final-lap timing, AI runs on Shatterfield
+node tools/wreck-sim.mjs [seeds] [laps] [hazards]   # wrecks per lap by cause, player vs field (--check: budget)
 node tools/career-sim.mjs            # medal targets on every course incl. generated ones, XP, unlocks, saves
 node tools/assist-sim.mjs            # hands-off, flailing and backwards pilots must still finish a lap
 node tools/battle-sim.mjs normal 180 # headless battle: bots in every arena, kills/deaths/crash stats
