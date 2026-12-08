@@ -24,10 +24,13 @@ import { HangarStage } from './world/hangarStage.js';
 import { Hud } from './ui/hud.js';
 import { Screens } from './ui/screens.js';
 import { parseInvite } from './net/online.js';
+import { Bench, DynamicResolution, GpuTimer, gpuName, reportText } from './core/bench.js';
 
 const SKIP_PAD = ['confirm', 'back', 'pause', 'fire', 'missile', 'reset', 'camera', 'dodge'];
 const AI_NAMES = ['Vex', 'Nova', 'Kestrel', 'Rook', 'Aurora', 'Juno', 'Talon', 'Mira', 'Orrin', 'Pike', 'Sable', 'Quill'];
 const params = new URLSearchParams(location.search);
+// The benchmark: a fixed field on the heaviest course, autopiloted, timed from the start lights.
+const BENCH = { track: 'shatter', ai: 7, laps: 3, seed: 20261208, seconds: 40 };
 
 class App {
   constructor() {
@@ -74,7 +77,6 @@ class App {
 
     this.resize();
     this.last = performance.now();
-    this.fpsAcc = 0; this.fpsFrames = 0;
     requestAnimationFrame((t) => this.frame(t));
 
     // Debug/testing hooks.
@@ -85,7 +87,8 @@ class App {
     const invite = parseInvite(location.search);
     this.ensureAttract().then(() => {
       $('#boot').classList.add('done');
-      if (quick === 'race') this.startSoloRace({ trackId: params.get('track') || this.settings.trackId });
+      if (params.get('bench') === '1') this.startBenchmark();
+      else if (quick === 'race') this.startSoloRace({ trackId: params.get('track') || this.settings.trackId });
       else if (quick === 'battle') this.startSoloBattle({ arenaId: params.get('arena') || this.settings.arenaId });
       else if (invite) {
         // ?join=CODE invite link: go straight to joining. Drop it from the address bar so a
@@ -103,6 +106,13 @@ class App {
     const gl = this.canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL 2 is not available in this browser.');
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, context: gl, antialias: true });
+    // Count draw calls and triangles over the whole frame (every post pass), not just the last pass.
+    this.renderer.info.autoReset = false;
+    this.gpuTimer = new GpuTimer(gl);
+    this.gpuName = gpuName(gl);
+    this.dynRes = new DynamicResolution({ targetFps: 60 });
+    this.renderScale = 1; // dynamic resolution's share of the pixel ratio
+    this.bench = null;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -112,11 +122,13 @@ class App {
   /** Device pixel ratio for the current quality, capped so high-DPI screens don't melt. */
   _pixelRatio() {
     const q = this.settings.quality;
-    return Math.min(window.devicePixelRatio || 1, q === 'high' ? 1.75 : q === 'medium' ? 1.25 : 1);
+    const base = Math.min(window.devicePixelRatio || 1, q === 'high' ? 1.75 : q === 'medium' ? 1.25 : 1);
+    return Math.round(base * (this.renderScale ?? 1) * 100) / 100;
   }
 
   applyQuality() {
     const q = this.settings.quality;
+    this.renderScale = 1; this.dynRes?.reset(); // a new preset starts from full resolution
     document.documentElement.dataset.quality = q; // CSS drops backdrop blur on Low
     this.renderer.setPixelRatio(this._pixelRatio());
     if (this.composer) {
@@ -157,6 +169,7 @@ class App {
     storage.saveSettings(this.settings);
     this.applyAudioSettings();
     if (patch.quality && patch.quality !== prevQuality) this.applyQuality();
+    if (patch.dynamicRes === false && this.renderScale !== 1) { this.renderScale = 1; this.dynRes.reset(); this.resize(); }
     if ('mouseSens' in patch || 'invertY' in patch || 'rumble' in patch) this.input.setOptions({ sensitivity: this.settings.mouseSens, invertY: this.settings.invertY, rumble: this.settings.rumble !== false });
     this.fpsEl.hidden = !this.settings.showFps;
     if (this.race) Object.assign(this.race.settings, this.settings);
@@ -213,14 +226,75 @@ class App {
     const trackId = resolveCourseId(opts.trackId || s.trackId); // 'daily' -> today's daily id
     const aiCount = opts.aiCount ?? s.aiCount;
     const laps = opts.laps ?? s.laps;
-    const seed = (Math.random() * 1e9) | 0;
+    const seed = opts.seed ?? ((Math.random() * 1e9) | 0);
     const rng = mulberry32(seed);
     const names = [...AI_NAMES].sort(() => rng() - 0.5);
     const roster = [];
     for (let i = 0; i < aiCount; i++) roster.push({ id: 'ai-' + i, name: names[i], kind: 'ai', design: randomDesign(rng, names[i]) });
     roster.push({ id: 'me', name: s.playerName || 'Pilot', kind: 'player', design: this.playerDesign() });
     this.lastSolo = { game: 'race', trackId, aiCount, laps };
-    await this.launchRace({ game: 'race', trackId, laps, roster, mode: 'solo', seed });
+    await this.launchRace({ game: 'race', trackId, laps, roster, mode: 'solo', seed, bench: !!opts.bench, settingsPatch: opts.settingsPatch });
+  }
+
+  // ------------------------------------------------------------ benchmark
+  /** Autopiloted lap of Shatterfield with a fixed field; reports frame times at the end. */
+  async startBenchmark() {
+    if (this.bench) return;
+    const prevAuto = this.autopilot;
+    const prevSolo = this.lastSolo;
+    this.autopilot = true;
+    this._benchPending = true; // dynamic resolution holds still while the course loads
+    // Measure at the preset's full resolution so runs compare across builds.
+    this.renderScale = 1; this.dynRes.reset(); this.resize();
+    try {
+      await this.startSoloRace({
+        trackId: BENCH.track, aiCount: BENCH.ai, laps: BENCH.laps, seed: BENCH.seed, bench: true,
+        settingsPatch: { difficulty: 'normal', hazards: 0.6, cameraMode: 'chase' },
+      });
+    } finally {
+      this.autopilot = prevAuto;
+      this.lastSolo = prevSolo;
+    }
+    if (!this.race) { this._benchPending = false; return; }
+    const c = this.renderer.domElement;
+    this.bench = new Bench({
+      seconds: BENCH.seconds,
+      info: {
+        version: versionLabel(), course: this.race.def.name, quality: this.settings.quality[0].toUpperCase() + this.settings.quality.slice(1),
+        size: `${c.width}×${c.height}`, gpu: this.gpuName, gpuTimer: this.gpuTimer.available,
+      },
+    });
+    this.hud?.hint('Benchmark: the autopilot is flying. Press Esc to stop.');
+    this._benchEl = document.createElement('div');
+    this._benchEl.className = 'bench-bar';
+    this._benchEl.innerHTML = '<span>Benchmark</span><i><b></b></i>';
+    document.body.appendChild(this._benchEl);
+    this._benchPending = false;
+  }
+
+  _benchProgress() {
+    const b = this.bench, el = this._benchEl;
+    if (!b || !el) return;
+    el.querySelector('b').style.width = `${(b.progress * 100).toFixed(1)}%`;
+    el.querySelector('span').textContent = b.running ? `Benchmark ${Math.floor(b.elapsed)} of ${b.seconds} s` : 'Benchmark: waiting for the start';
+  }
+
+  async finishBenchmark() {
+    const bench = this.bench;
+    this.bench = null;
+    this._benchEl?.remove(); this._benchEl = null;
+    const report = bench.report();
+    const text = reportText(report, bench.info);
+    console.info(text);
+    await this.backToAttract();
+    this.screens.show('benchmark', { report, info: bench.info, text });
+  }
+
+  cancelBenchmark() {
+    this.bench = null;
+    this._benchEl?.remove(); this._benchEl = null;
+    this.toast('Benchmark stopped');
+    this.backToAttract().then(() => this.screens.show('title'));
   }
 
   async startSoloBattle(opts = {}) {
@@ -260,7 +334,7 @@ class App {
     await this.launchRace({ game, teams: detail.teams && game === 'battle', hazards: detail.hazards, trackId: detail.trackId, laps: detail.laps, target: detail.target, timeLimit: detail.timeLimit, roster, mode: 'multi', seed: detail.seed, goAt: performance.now() + (detail.countdownMs || 6000) });
   }
 
-  async launchRace({ game = 'race', teams = false, hazards, trackId, laps, target, timeLimit, roster, mode, seed, goAt }) {
+  async launchRace({ game = 'race', teams = false, hazards, trackId, laps, target, timeLimit, roster, mode, seed, goAt, bench = false, settingsPatch = null }) {
     this.endRace();
     const battle = game === 'battle';
     this.screens.show('loading', { trackId, game });
@@ -270,8 +344,8 @@ class App {
       this.race = new FlightRace({
         renderer: this.renderer, game, teams, hazards, trackId: battle ? getArenaDef(trackId).id : getCourseDef(trackId).id, laps, target, timeLimit,
         roster, mode, seed, net: mode === 'multi' ? this.net : null,
-        settings: { ...this.settings }, autopilot: this.autopilot, goAt,
-        ghost: mode === 'solo' && !battle && this.settings.ghost ? storage.loadGhost(getCourseDef(trackId).id, laps) : null,
+        settings: { ...this.settings, ...settingsPatch }, autopilot: this.autopilot, goAt,
+        ghost: mode === 'solo' && !battle && !bench && this.settings.ghost ? storage.loadGhost(getCourseDef(trackId).id, laps) : null,
         onEvent: (e) => this.onRaceEvent(e),
       });
     } catch (err) {
@@ -312,6 +386,7 @@ class App {
 
   pause(on) {
     if (!this.race || this.race.results) return;
+    if (on && this.bench) { this.cancelBenchmark(); return; }
     this.paused = on;
     this.race.paused = on;
     this.audio.duck(on);
@@ -329,7 +404,7 @@ class App {
     this.feel.event(e);
     switch (e.type) {
       case 'countdown': a.play('countdown'); hud?.center(String(e.n), 'count'); break;
-      case 'go': a.play('go'); hud?.center('Go', 'go'); hud?.hint(''); break;
+      case 'go': this.bench?.begin(); a.play('go'); hud?.center('Go', 'go'); hud?.hint(''); break;
       case 'ring': a.play('ring', { streak: e.streak }); if (e.streak >= 3) hud?.flash(`Boost gate ×${e.streak}`, 900, 'good'); break;
       case 'scrape': a.play('wall', { intensity: 0.15 + e.intensity * 0.45 }); this.input.rumble(0.15 + e.intensity * 0.3, 90); break;
       case 'autoReset': hud?.flash('Back on track', 1300); break;
@@ -395,6 +470,7 @@ class App {
   }
 
   onResults(results, teams = null) {
+    if (this.bench) { this.finishBenchmark(); return; } // a benchmark never counts as a race
     const me = results.find((r) => r.id === this.race?.player?.id);
     const rank = me ? results.indexOf(me) + 1 : null;
     let records = { raceBest: false, lapBest: false };
@@ -475,6 +551,9 @@ class App {
     if (replays?.playing && (this._skipReq || SKIP_PAD.some((a) => this.input.pressed(a)))) replays.skip();
     this._skipReq = false;
 
+    const tStart = performance.now();
+    let tMid = tStart, tEnd = tStart;
+    this.renderer.info.reset();
     try {
       const live = this.race && this.stage === this.race;
       const idle = { throttle: 0, brake: 0, boost: false, roll: 0, aimX: 0, aimY: 0, fire: false, missile: false };
@@ -495,19 +574,46 @@ class App {
       if (live && this.hud) this.hud.update(rawDt, this.race.hud());
       this.audio.setEngine(live && !this.race.results ? this.race.audioState() : { active: false, speedN: 0, throttle: 0, boost: false });
       this.feel.frame(rawDt);
+      tMid = performance.now();
+      this.gpuTimer.begin();
       this.render();
+      tEnd = performance.now();
     } catch (err) {
       console.error(err);
       if (!this._loopErrorShown) { this._loopErrorShown = true; this.toast(`Render error: ${err.message}`, 'error'); }
     }
+    this.gpuTimer.end(); // outside the try, so a thrown frame can't leave a query open
 
     this.input.endFrame();
+    this._measure(frameSec * 1000, tMid - tStart, tEnd - tMid);
+  }
 
-    this.fpsFrames++; this.fpsAcc += frameSec;
-    if (this.fpsAcc >= 0.5) {
-      if (this.settings.showFps) this.fpsEl.textContent = `${Math.round(this.fpsFrames / this.fpsAcc)} fps`;
-      this.fps = this.fpsFrames / this.fpsAcc;
-      this.fpsFrames = 0; this.fpsAcc = 0;
+  /** Per-frame timing: feeds the benchmark, dynamic resolution and the frame-rate readout. */
+  _measure(ms, update, render) {
+    const gpu = this.gpuTimer.poll();
+    const info = this.renderer.info.render;
+    const sample = { ms, update, render, gpu, calls: info.calls, tris: info.triangles };
+    if (this.bench) {
+      if (this.bench.frame(sample)) this.finishBenchmark();
+      else this._benchProgress();
+    } else if (this.settings.dynamicRes !== false && !this._benchPending && !document.hidden && this.stage) {
+      const scale = this.dynRes.update(ms, gpu);
+      if (scale != null) { this.renderScale = scale; this.resize(); }
+    }
+
+    const acc = this._fpsAcc || (this._fpsAcc = { t: 0, n: 0, cpu: 0, gpu: 0, gpuN: 0 });
+    acc.t += ms; acc.n++; acc.cpu += update + render;
+    if (gpu != null) { acc.gpu += gpu; acc.gpuN++; }
+    if (acc.t >= 500) {
+      this.fps = (acc.n * 1000) / acc.t;
+      if (this.settings.showFps) {
+        const parts = [`${Math.round(this.fps)} fps`, `${(acc.t / acc.n).toFixed(1)} ms`, `CPU ${(acc.cpu / acc.n).toFixed(1)} ms`];
+        if (acc.gpuN) parts.push(`GPU ${(acc.gpu / acc.gpuN).toFixed(1)} ms`);
+        parts.push(`${info.calls} draws`);
+        if (this.renderScale < 1) parts.push(`${Math.round(this.renderScale * 100)}% res`);
+        this.fpsEl.textContent = parts.join(' · ');
+      }
+      this._fpsAcc = null;
     }
   }
 
