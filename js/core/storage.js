@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS = {
 };
 
 // First run on a phone or tablet: start light, so it runs well before anyone finds Settings.
-const TOUCH_FIRST_RUN = { quality: 'low', aiCount: 3 };
+const TOUCH_FIRST_RUN = { quality: 'low', aiCount: 3, speedEffects: 'reduced' };
 const isTouch = () => { try { return typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches; } catch { return false; } };
 
 const memory = new Map();

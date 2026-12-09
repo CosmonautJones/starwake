@@ -12,6 +12,7 @@
 //
 // Options: --laps=N (default 1)  --timescale=N (default 6)  --quality=low|medium|high (default medium)
 //          --battle-time=SECONDS (default 90)  --out=DIR (default playtest-report)  --timeout=SECONDS per scenario (default 240)
+//          --device=desktop|phone|tablet (phone = iPhone sideways in Safari, with touch controls)
 //          --chrome=PATH (or env PLAYTEST_CHROME) to use an installed Chrome/Chromium
 //
 // Needs Playwright once: npm install && npx playwright install chromium
@@ -42,6 +43,14 @@ const OUT = path.resolve(ROOT, opt('out', 'playtest-report'));
 const TIMEOUT = Number(opt('timeout', 240)) * 1000;
 const HEADED = flag('headed');
 const EXTERNAL_URL = opt('url', null);
+// --device=phone: an iPhone held sideways in Safari with its toolbars showing (touch, coarse pointer).
+const DEVICES = {
+  desktop: { viewport: { width: 1280, height: 720 } },
+  phone: { viewport: { width: 740, height: 300 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  tablet: { viewport: { width: 1180, height: 760 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+};
+const DEVICE = opt('device', 'desktop');
+if (!DEVICES[DEVICE]) { console.error(`Unknown --device=${DEVICE} (desktop, phone, tablet)`); process.exit(2); }
 
 const COURSE_IDS = ['corona', 'shatter', 'veil', 'braid', 'forks'];
 const ARENA_IDS = ['driftyard', 'glacier'];
@@ -121,7 +130,7 @@ class Scenario {
 }
 
 async function openPage(browser, baseUrl, query, settings, sc) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const context = await browser.newContext(DEVICES[DEVICE]);
   await context.addInitScript((s) => {
     try { localStorage.setItem('starwake.settings.v1', JSON.stringify(s)); } catch { /* ignore */ }
   }, settings);
@@ -172,9 +181,9 @@ async function checkResultsLayout(page, sc) {
     return { overflow: card.scrollHeight - card.clientHeight, offscreen, h: window.innerHeight, w: window.innerWidth };
   });
   if (!lay) return;
-  if (lay.overflow > 2 || lay.offscreen.length) {
-    sc.warn(`Results card needs scrolling at ${lay.w}x${lay.h}: ${lay.overflow}px of content below the fold${lay.offscreen.length ? `; buttons out of view: ${lay.offscreen.join(', ')}` : ''}`);
-  } else sc.pass(`Results card fits at ${lay.w}x${lay.h}, buttons in view`);
+  if (lay.offscreen.length) sc.warn(`Results buttons out of view at ${lay.w}x${lay.h}: ${lay.offscreen.join(', ')}`);
+  else if (lay.overflow > 2) sc.pass(`Results buttons in view at ${lay.w}x${lay.h} (the rest of the card scrolls, ${lay.overflow}px)`);
+  else sc.pass(`Results card fits at ${lay.w}x${lay.h}, buttons in view`);
 }
 
 // ------------------------------------------------------------ scenarios
@@ -321,7 +330,7 @@ function writeMarkdown(results, meta) {
   const lv = { pass: '✅', warn: '⚠️', fail: '❌' };
   const L = [];
   L.push(`# Starwake playtest — v${meta.version}`, '');
-  L.push(`${meta.date} · laps ${meta.laps} · timescale ${meta.timescale}× · quality ${meta.quality} · ${meta.headless ? 'headless (software WebGL, so fps is not representative)' : 'headed'}`, '');
+  L.push(`${meta.date} · ${meta.device} · laps ${meta.laps} · timescale ${meta.timescale}× · quality ${meta.quality} · ${meta.headless ? 'headless (software WebGL, so fps is not representative)' : 'headed'}`, '');
   L.push('| Scenario | Verdict | Key stats |', '|---|---|---|');
   for (const r of results) {
     const stats = Object.entries(r.stats).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`).join(', ');
@@ -376,7 +385,7 @@ try {
   server.stop();
 }
 
-const meta = { version: PKG.version, date: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC', laps: LAPS, timescale: TIMESCALE, quality: QUALITY, headless: !HEADED };
+const meta = { version: PKG.version, device: DEVICE, date: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC', laps: LAPS, timescale: TIMESCALE, quality: QUALITY, headless: !HEADED };
 await writeFile(path.join(OUT, 'report.json'), JSON.stringify({ meta, results: results.map((r) => ({ name: r.name, verdict: r.verdict, checks: r.checks, stats: r.stats, errors: [...new Set(r.errors)], screenshots: r.shots, timeline: r.timeline })) }, null, 2));
 await writeFile(path.join(OUT, 'report.md'), writeMarkdown(results, meta));
 const failed = results.filter((r) => r.verdict === 'FAIL').length;

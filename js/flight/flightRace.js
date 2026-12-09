@@ -163,6 +163,7 @@ export class FlightRace {
     this.finishWait = 0;
     this.netSendT = 0;
     this.cameraMode = this.settings.cameraMode === 'hood' ? 'hood' : 'chase';
+    try { this.touchView = typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches; } catch { this.touchView = false; }
     this.shake = 0;
     this.time = 0;
     this.cam = { quat: new THREE.Quaternion(), pos: new THREE.Vector3(), fov: 70, shotT: 0, shot: 0, target: null, fixed: new THREE.Vector3() };
@@ -1315,6 +1316,17 @@ export class FlightRace {
     this.cockpit.update(dt, this.camera, s);
   }
 
+  /**
+   * Phones held sideways are much wider than 16:9, so the same vertical FOV shows a huge sweep
+   * of space and the ship shrinks to a speck. On touch screens, keep the horizontal view at what
+   * a 16:9 screen gets instead. Desktops (including ultrawides) are left as they are.
+   */
+  _fitFov(fov, aspect) {
+    if (!this.touchView || !(aspect > 16 / 9)) return fov;
+    const half = Math.tan((fov * Math.PI) / 360) * (16 / 9) / aspect;
+    return (Math.atan(half) * 360) / Math.PI;
+  }
+
   _cinematicNow() { return this.mode === 'attract' || this.state === 'intro' || (this.state === 'finished' && this.finishWait > 1); }
 
   _updateCamera(dt, snap = false) {
@@ -1356,7 +1368,7 @@ export class FlightRace {
     }
     const targetFov = baseFov + ((reduce ? 4 : 8) * Math.min(speedN, 1.3) + (reduce ? 2 : 6) * boost) * fxl.fov + (this.speedFx && e === this.focus ? this.speedFx.fovKick : 0);
     c.fov = snap ? targetFov : damp(c.fov, targetFov, 2.5, dt);
-    cam.fov = c.fov;
+    cam.fov = this._fitFov(c.fov, cam.aspect);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
   }

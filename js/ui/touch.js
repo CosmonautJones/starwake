@@ -10,9 +10,12 @@
 // does. Only shown in a race, on a touch screen, and never in battle (that needs a mouse,
 // keyboard or controller for now).
 
+// The ship already applies its own response curve to every device's stick (ship.js stickCurve),
+// so the thumb stick stays linear: a second curve on top left half a push turning at about a
+// fifth of full rate. Full lock comes at FULL_AT of the ring, since thumbs rarely reach the edge.
 const STICK_DEAD = 0.08;
-const STICK_CURVE = 1.2;
-const TILT_RANGE = 0.42;    // radians of wheel turn (about 24 degrees) for full steer
+const STICK_FULL_AT = 0.75;
+const TILT_RANGE = 0.36;    // radians of wheel turn (about 21 degrees) for full steer
 const TILT_MIN_G = 3;       // m/s^2 of gravity in the screen plane needed (phone not lying flat)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -150,7 +153,7 @@ export class TouchControls {
     if (d > R) { dx *= R / d; dy *= R / d; }
     this.knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
     const n = Math.min(1, d / R);
-    const m = n < STICK_DEAD ? 0 : Math.pow((n - STICK_DEAD) / (1 - STICK_DEAD), STICK_CURVE);
+    const m = n < STICK_DEAD ? 0 : Math.min(1, (n - STICK_DEAD) / (STICK_FULL_AT - STICK_DEAD));
     const inv = this.input._invertY ? -1 : 1;
     this._stickX = d > 0 ? (dx / d) * m : 0;
     this._stickY = d > 0 ? (-dy / d) * m * inv : 0;
