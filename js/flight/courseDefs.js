@@ -7,6 +7,8 @@
 // ringRadius / ringSpacing: size and spacing of the optional boost gates.
 // features: what fills the tunnel and the space around it. `at` / `from`..`to` are
 //           fractions of the lap. Breakables and pickups are placed with a seeded RNG.
+// setpieces: optional scripted spectacle, e.g. [{ kind: 'freighterBreach', at }] blows up
+//           the wreck at `at` as you pass it on the final lap (js/flight/setpieces.js).
 // theme:    sky/lighting (see js/space/sky.js for the schema) plus accent colours.
 // crossings: intentional close passes between far-apart stretches of tube, { a, b, span,
 //           clearance }: stretches round a and b (+-span) may come within `clearance` metres
@@ -69,6 +71,8 @@ export const COURSES = [
       [-1260, 40, -700], [-1180, 240, -300], [-860, 320, -60], [-480, 260, 80], [-300, 120, 420],
       [-480, -40, 760], [-120, -120, 1020], [320, -60, 920], [460, 40, 520], [260, 30, 180],
     ],
+    // The freighter's reactor blows as you pass it on the final lap (js/flight/setpieces.js).
+    setpieces: [{ kind: 'freighterBreach', at: 0.36 }],
     features: [
       { type: 'wreck', at: 0.36, side: 1, offset: 190 },
       { type: 'field', from: 0.06, to: 0.3, count: 46, kind: 'asteroid', spread: [20, 150], size: [3, 11] },
