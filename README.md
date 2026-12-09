@@ -26,6 +26,8 @@ Starwake has two modes:
 
 Both modes can carry **hazards** (Off, Light, Normal or Heavy): drifting plasmoids that burn anyone who touches them, and the Vesk, an alien drone faction that ambushes everyone and drops pickups when shot down.
 
+**On a phone**, turn it sideways. A thumb stick appears wherever your left thumb lands and steers; buttons on the right are Boost, Drift, Fire, Missile and Dodge, and throttle is automatic. Tilt steering is optional. Taps anywhere else never steer: with no thumb on the stick the ship flies straight (`npm test` checks this in `tools/touch-sim.mjs`).
+
 ### Racing feel
 
 Ships handle like Rocket League cars in a pod-race tunnel:
