@@ -119,6 +119,9 @@ const INTERACTIVE =
   '[role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="radio"], [data-ui-control]';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+// Pointer events watched (capture phase) to tell a finger from a mouse.
+const TOUCH_POINTER_EVENTS = ['pointerdown', 'pointermove', 'pointerup'];
+
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 /** True when the event comes from a text-entry element (don't steal typing). */
@@ -201,6 +204,7 @@ export class Input {
     this._onVisibility = this._onVisibility.bind(this);
     this._onPointerDown = this._onPointerDown.bind(this);
     this._onPointerUp = this._onPointerUp.bind(this);
+    this._onTouchPointer = this._onTouchPointer.bind(this);
     this._onMouseMove = this._onMouseMove.bind(this);
     this._onMouseDown = this._onMouseDown.bind(this);
     this._onMouseUp = this._onMouseUp.bind(this);
@@ -217,6 +221,8 @@ export class Input {
       target.addEventListener('keyup', this._onKeyUp);
       target.addEventListener('pointerdown', this._onPointerDown);
       target.addEventListener('pointerup', this._onPointerUp);
+      // Capture phase, so on-screen buttons that stop propagation still count as touches.
+      for (const t of TOUCH_POINTER_EVENTS) target.addEventListener(t, this._onTouchPointer, true);
       target.addEventListener('mousemove', this._onMouseMove);
       target.addEventListener('mousedown', this._onMouseDown);
       target.addEventListener('mouseup', this._onMouseUp);
@@ -242,6 +248,7 @@ export class Input {
       t.removeEventListener('keyup', this._onKeyUp);
       t.removeEventListener('pointerdown', this._onPointerDown);
       t.removeEventListener('pointerup', this._onPointerUp);
+      for (const ty of TOUCH_POINTER_EVENTS) t.removeEventListener(ty, this._onTouchPointer, true);
       t.removeEventListener('mousemove', this._onMouseMove);
       t.removeEventListener('mousedown', this._onMouseDown);
       t.removeEventListener('mouseup', this._onMouseUp);
@@ -263,7 +270,6 @@ export class Input {
   // -------------------------------------------------------------------------
   // Public API
 
-  /** 'keyboard' | 'mouse' | 'gamepad': the device that most recently produced input. */
   /** Touch controls register their live state here; poll() merges it like another pad. */
   attachTouch(state) { this._touch = state; }
 
@@ -277,6 +283,7 @@ export class Input {
     return (e && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) || nowMs() - this._lastTouch < 1200;
   }
 
+  /** 'keyboard' | 'mouse' | 'gamepad' | 'touch': the device that most recently produced input. */
   get activeDevice() {
     return this._device;
   }
@@ -664,6 +671,7 @@ export class Input {
   /** Mouse aim for the game: { x, y, ok }. Zero (ok=false) outside race mode. */
   _mouseAim() {
     if (!this._raceMode) return { x: 0, y: 0, ok: false };
+    if (this._device === 'touch') return { x: 0, y: 0, ok: false }; // fingers never aim by cursor
     if (this.pointerLocked) return { x: this._vx, y: this._vy, ok: true };
     if (!this._mouseKnown) return { x: 0, y: 0, ok: false };
     const a = this._rawMouseAim();
@@ -898,6 +906,20 @@ export class Input {
     // wait for pointerup in that case so unlock callbacks actually work.
     if (e && e.pointerType && e.pointerType !== 'mouse') return;
     this._fireAny();
+  }
+
+  /**
+   * Any finger on the screen: remember when, so the mouse events browsers fake after a tap
+   * are ignored, and forget any cursor position, so a tap can never leave the mouse "aiming"
+   * off-centre (that is what spun the ship in circles on phones).
+   */
+  _onTouchPointer(e) {
+    if (!e || e.pointerType !== 'touch') return;
+    this._lastTouch = nowMs();
+    this._mouseKnown = false;
+    this._mouseHeld.fire = false;
+    this._mouseHeld.missile = false;
+    if (e.type === 'pointerdown') this._setDevice('touch');
   }
 
   _onPointerUp(e) {
