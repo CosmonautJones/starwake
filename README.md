@@ -38,7 +38,7 @@ Ships handle like Rocket League cars in a pod-race tunnel:
 - Setbacks stay short: stuns are capped and you can't be stun-locked, and respawns never put you ahead of where you were.
 - Fewer wrecks: in a race at most two AI shoot at the same racer, weapons hit a bit softer than in battles, shields come back sooner, and for 8 seconds after a respawn the AI leave you alone and anything that does hit you hits at half strength.
 - **Music that follows the race**: the soundtrack starts sparse on the grid and rises into Go, then builds as you speed up, boost, go supersonic or close on a rival. Lead the race and a melody joins in; on the last lap the key lifts and a lead line kicks in; crossing the line plays a short fanfare.
-- **Set-pieces**: on Shatterfield's final lap, the broken freighter outside the tube goes critical as you close on it: a warning beacon, charges down the hull, then the reactor blows with a shockwave and the hulk tumbles away burning. It plays off your own ship, so everyone gets the show.
+- **Set-pieces**: on the final lap of Shatterfield and Rift Forks, the broken freighter outside the tube goes critical as you close on it: a warning beacon, charges down the hull, then the reactor blows with a shockwave and the hulk tumbles away burning. On Corona Run and Helix Braid, the station you thread fires a fireworks salute that spirals on down the tube ahead of you. Each plays off your own ship, so everyone gets the show.
 - **Wall sparks**: grind the tunnel wall and sparks pour off the contact point, for every ship. **Big boost pads** hit with a shockwave ring, a flash and a punch of speed.
 
 ### Ghosts and replays
@@ -81,11 +81,11 @@ Every course has bronze, silver and gold target times, scaled to the number of l
 
 | Wormhole | Difficulty | Character |
 | --- | --- | --- |
-| Corona Run | Easy | A wide tube of long arcs past a ringed gas giant, narrowing through an orbital station |
+| Corona Run | Easy | A wide tube of long arcs past a ringed gas giant, narrowing through an orbital station, which fires a salute on the final lap |
 | Shatterfield | Medium | Asteroids drifting through the tunnel around a broken freighter, whose reactor blows as you pass it on the final lap |
 | Ice Veil | Hard | A narrow tube of tight vertical turns, ice shards and a minefield |
-| Rift Forks | Medium | Rock spines split the tube three times: a wide safe channel, or a tight one with a big boost pad and mines |
-| Helix Braid | Hard | The tube doubles back and twists a full turn round itself a few metres apart: rivals flash past on the other side of the wall |
+| Rift Forks | Medium | Rock spines split the tube three times: a wide safe channel, or a tight one with a big boost pad and mines, past a freighter that blows on the final lap |
+| Helix Braid | Hard | The tube doubles back and twists a full turn round itself a few metres apart: rivals flash past on the other side of the wall, and a final-lap salute at the station |
 | Daily run | Varies | A new wormhole every day (UTC), generated from the date: the same course for everyone |
 
 | Arena | Character |
@@ -176,7 +176,7 @@ node tools/check-courses.mjs 200     #   … or more daily dates
 node tools/flight-sim.mjs normal 2   # headless race with weapons: every preset, every course, AI must finish
 node tools/flight-sim.mjs normal 1 daily   # just today's daily run
 node tools/replay-sim.mjs            # ghost record/pack/delta, replay buffer and highlight bounds
-node tools/setpiece-sim.mjs          # set-pieces: course data, final-lap timing, AI runs on Shatterfield
+node tools/setpiece-sim.mjs          # set-pieces: course data, final-lap timing, AI runs on each course that has one
 node tools/wreck-sim.mjs [seeds] [laps] [hazards]   # wrecks per lap by cause, player vs field (--check: budget)
 node tools/career-sim.mjs            # medal targets on every course incl. generated ones, XP, unlocks, saves
 node tools/assist-sim.mjs            # hands-off, flailing and backwards pilots must still finish a lap

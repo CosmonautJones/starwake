@@ -1,9 +1,10 @@
 // Headless check of the course set-pieces (js/flight/setpieces.js).
-//  1. Course data: only known set-pieces, each sitting on a wreck it can play on.
-//  2. Timing at steady speeds: the freighter only blows on the final lap, exactly once, and the
-//     reactor goes just before you are abreast of it (so you fly past the blast, not into it late).
-//  3. Real flying: AI pilots race Shatterfield and each one's own breach fires on their final lap,
-//     with the blast while they are close to the freighter.
+//  1. Course data: only known set-pieces, each sitting on the prop it plays on (a wreck for a
+//     freighter breach, a station for a salute).
+//  2. Timing at steady speeds: each plays only on the final lap, exactly once, and lands just
+//     before you get there (so you fly past the blast or through the salute, not late).
+//  3. Real flying: AI pilots race every course with a set-piece, and each one's own show plays
+//     on their final lap while they are close to it.
 // Run: node tools/setpiece-sim.mjs
 import { COURSES, courseDefById } from '../js/flight/courseDefs.js';
 import { Course } from '../js/flight/course.js';
@@ -11,7 +12,7 @@ import { SpaceWorld } from '../js/flight/world.js';
 import { ShipSim } from '../js/flight/ship.js';
 import { FlightAI } from '../js/flight/ai.js';
 import { PRESETS, computeStats } from '../js/craft/parts.js';
-import { setpiecesFor, createSetpieces, FreighterBreach, FREIGHTER } from '../js/flight/setpieces.js';
+import { setpiecesFor, createSetpieces, FreighterBreach, FREIGHTER, StationSalute, SALUTE } from '../js/flight/setpieces.js';
 
 let bad = 0;
 const fail = (msg) => { console.log(`  !! ${msg}`); bad++; };
@@ -26,8 +27,15 @@ for (const def of COURSES) {
   const course = new Course(def);
   const world = new SpaceWorld(course);
   for (const sp of known) {
+    const gap = (u) => Math.min(Math.abs(u - sp.at), 1 - Math.abs(u - sp.at));
+    if (sp.kind === 'stationSalute') {
+      const st = (def.features || []).find((f) => f.type === 'station' && gap(f.at) <= 0.01);
+      console.log(`  ${def.name}: ${sp.kind} at ${sp.at.toFixed(2)}${st ? ', on the station' : ''}`);
+      if (!st) fail(`${def.name}: ${sp.kind} at ${sp.at} has no station within 0.01 of the lap`);
+      continue;
+    }
     const wrecks = world.items.filter((it) => it.type === 'wreck' && it.u != null);
-    const near = wrecks.find((it) => Math.min(Math.abs(it.u - sp.at), 1 - Math.abs(it.u - sp.at)) <= 0.05);
+    const near = wrecks.find((it) => gap(it.u) <= 0.05);
     console.log(`  ${def.name}: ${sp.kind} at ${sp.at.toFixed(2)}${near ? `, freighter ${Math.round(near.pos.distanceTo(course.pointAt(near.u)))} m off the line` : ''}`);
     if (!near) fail(`${def.name}: ${sp.kind} at ${sp.at} has no wreck within 0.05 of the lap`);
   }
@@ -70,14 +78,38 @@ for (const speed of [30, 60, 120, 200, 320]) {
   if (sp.phase !== 'idle') fail('fired for a ship that had finished');
 }
 
-// ---- 3. real flying on Shatterfield
+console.log('\nSteady-speed timing, station salute (3 laps, station at 0.31)');
+for (const speed of [30, 60, 120, 200, 320]) {
+  const sp = new StationSalute({ at: 0.31, laps: 3, length: L });
+  let dist = 0, t = 0, startAt = null, starts = 0, shells = 0, earlyLap = false;
+  const abreast = (2 + 0.31) * L / speed;
+  while (dist < 3 * L + 400) {
+    const lap = Math.floor(dist / L), lapFrac = dist / L - lap;
+    for (const b of sp.update(DT, { lap, lapFrac, speed, racing: true, finished: dist >= 3 * L })) {
+      if (b.type === 'start') { starts++; startAt = t; if (lap < 2) earlyLap = true; }
+      if (b.type === 'shell') shells++;
+    }
+    dist += speed * DT; t += DT;
+  }
+  for (let k = 0; k < 2000; k++) sp.update(DT, null);
+  const lead = abreast - startAt;
+  console.log(`  ${String(speed).padStart(3)} m/s: first shell ${lead.toFixed(2)} s before the station, ${shells} shells, ends ${sp.phase}`);
+  if (starts !== 1) fail(`salute ${speed} m/s: started ${starts} times (want 1)`);
+  if (earlyLap) fail(`salute ${speed} m/s: fired before the final lap`);
+  if (shells !== SALUTE.shells) fail(`salute ${speed} m/s: ${shells} shells (want ${SALUTE.shells})`);
+  if (lead < 0 || lead > (speed < SALUTE.minSpeed ? 3.5 : SALUTE.lead + 0.05)) fail(`salute ${speed} m/s: started ${lead.toFixed(2)} s before the station`);
+  if (sp.phase !== 'done') fail(`salute ${speed} m/s: never finished`);
+}
+
+// ---- 3. real flying on every course with a set-piece
 const LAPS = 2;
-console.log(`\nAI on Shatterfield (${LAPS} laps)`);
-{
-  const def = courseDefById('shatter');
+for (const def of COURSES) {
+  if (!setpiecesFor(def).length) continue;
+  console.log(`\nAI on ${def.name} (${LAPS} laps)`);
   const course = new Course(def);
   const world = new SpaceWorld(course);
   const at = setpiecesFor(def)[0].at;
+  const salute = setpiecesFor(def)[0].kind === 'stationSalute';
   const ships = PRESETS.map((d, i) => {
     const sim = new ShipSim(course, computeStats(d).physics, course.gridSlot(i), d.id);
     const ship = { id: d.id, name: d.name, sim, connected: true };
@@ -98,8 +130,9 @@ console.log(`\nAI on Shatterfield (${LAPS} laps)`);
       }
       const f = s.sim, lapFrac = Math.min(1, Math.max(0, f.dist / course.length - f.lap));
       for (const b of s.sp.update(STEP, { lap: f.lap, lapFrac, speed: Math.max(0, f.forwardSpeed), racing: true, finished: f.finished })) {
-        if (b.type === 'alarm') s.log.alarm = { lap: f.lap, frac: lapFrac };
-        if (b.type === 'blast') { s.log.blast = { lap: f.lap, frac: lapFrac }; }
+        // alarm = the show starts; blast = its big moment (the reactor, or the first shell)
+        if (b.type === 'alarm' || b.type === 'start') s.log.alarm = { lap: f.lap, frac: lapFrac };
+        if (b.type === 'blast' || (b.type === 'shell' && b.index === 0)) { s.log.blast = { lap: f.lap, frac: lapFrac }; }
       }
     }
     world.update(STEP, ships.map((s) => ({ id: s.id, pos: s.sim.pos, dead: s.sim.dead, radius: s.sim.p.radius, local: true })));
@@ -109,10 +142,11 @@ console.log(`\nAI on Shatterfield (${LAPS} laps)`);
   for (const s of ships) {
     const { alarm, blast } = s.log;
     const metres = blast ? Math.round((at - blast.frac) * course.length) : null;
-    console.log(`  ${s.name.padEnd(6)} ${alarm ? `alarm on lap ${alarm.lap + 1} at ${alarm.frac.toFixed(3)}` : 'no alarm'}, ${blast ? `blast ${metres} m before the freighter` : 'no blast'}`);
-    if (!alarm || !blast) { fail(`${s.name}: the breach never fired`); continue; }
-    if (alarm.lap !== LAPS - 1 || blast.lap !== LAPS - 1) fail(`${s.name}: fired on lap ${alarm.lap + 1}, not the final lap`);
-    if (metres < -60 || metres > 500) fail(`${s.name}: blast ${metres} m before the freighter is too far off`);
+    const what = salute ? 'first shell' : 'blast', where = salute ? 'station' : 'freighter';
+    console.log(`  ${s.name.padEnd(6)} ${alarm ? `started on lap ${alarm.lap + 1} at ${alarm.frac.toFixed(3)}` : 'never started'}, ${blast ? `${what} ${metres} m before the ${where}` : `no ${what}`}`);
+    if (!alarm || !blast) { fail(`${def.name} ${s.name}: the set-piece never fired`); continue; }
+    if (alarm.lap !== LAPS - 1 || blast.lap !== LAPS - 1) fail(`${def.name} ${s.name}: fired on lap ${alarm.lap + 1}, not the final lap`);
+    if (metres < -60 || metres > 500) fail(`${def.name} ${s.name}: ${what} ${metres} m before the ${where} is too far off`);
   }
 }
 

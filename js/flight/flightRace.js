@@ -121,6 +121,7 @@ export class FlightRace {
       scene: this.scene, course: this.course, items: this.world.items, views: this.itemViews, camera: this.camera,
       fx: { sparks: this.sparks, explosions: this.explosions, shatter: this.shatter, speedFx: this.speedFx },
       quality: this.quality, reduceMotion: !!this.settings.reduceMotion, emit: (ev) => this.onEvent(ev),
+      colors: [this.def.theme?.accent || '#5ee7ff', '#ffc94a', '#ff5ea8', '#ffffff'].map((c) => new THREE.Color(c)),
     }) : [];
     this.weapons = new WeaponSystem(this.world);
     this.weaponView = new WeaponView(this.scene, this.weapons, { quality: this.quality });
