@@ -190,6 +190,21 @@ node tools/bench-sim.mjs             # benchmark stats, dynamic resolution contr
 npm test                             # all of the above together
 ```
 
+### Playtest in a real browser
+
+The sims above test the game's logic without drawing anything. The playtest runs the actual game in Chromium, lets the autopilot fly, and takes screenshots:
+
+```bash
+npm install && npx playwright install chromium   # once per machine
+npm run playtest                     # title + race:corona + battle:driftyard
+npm run playtest -- --all            # every course and arena
+npm run playtest -- race:veil --laps=2 --headed   # one course, watch it fly
+```
+
+It checks that the game boots, the version label matches `package.json`, the race starts and finishes, the ship never gets stuck, the results card fits the screen, and the browser logs no errors. The report and screenshots go to `playtest-report/` (`report.md`, `report.json`, PNGs); it exits non-zero on any failure. Without a GPU (CI, sandboxes) add `--quality=low --timescale=8`; frame rates there are not meaningful.
+
+For the visual side (is the ship easy to see, is the HUD clean, does it feel fast), the Claude Code skill in `.claude/skills/playtest-review` has an agent run the playtest, look at every screenshot against Starwake's design goals and write a verdict.
+
 Visual galleries open in the browser while the game is served: `tools/craft-gallery.html`, `tunnel-gallery.html`, `hazard-gallery.html` and `fx-gallery.html`.
 
 URL parameters for testing:
