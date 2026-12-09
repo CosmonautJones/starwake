@@ -9,24 +9,26 @@
 /**
  * name -> how to play the file.
  *   file   path under assets/sfx/
- *   gain   level next to the synthesized mix (1 = the file as generated)
+ *   gain   level next to the synthesized mix (1 = the file as generated). Set from each file's
+ *          measured loudness so they sit together: the quiet hull hit and sonic boom are
+ *          lifted, the hot boost and explosions trimmed.
  *   maxDur longest the sound may ring (s); longer tails fade out over `fade`
  *   jitter random playback-rate spread (+/-), so rapid repeats don't sound identical
  */
 export const SAMPLES = {
-  laser: { file: 'laser.mp3', gain: 0.55, maxDur: 0.45, fade: 0.1, jitter: 0.06 },
-  laserHit: { file: 'laser-hit.mp3', gain: 0.6, maxDur: 0.3, fade: 0.1, jitter: 0.05 },
-  hullHit: { file: 'hull-hit.mp3', gain: 0.8, maxDur: 0.5, fade: 0.15, jitter: 0.04 },
-  shieldHit: { file: 'shield-hit.mp3', gain: 0.7, maxDur: 0.5, fade: 0.15, jitter: 0.04 },
-  explosion: { file: 'explosion.mp3', gain: 1, maxDur: 1.1, fade: 0.35, jitter: 0.05 },
-  demolition: { file: 'demolition.mp3', gain: 1, maxDur: 1.6, fade: 0.45, jitter: 0.03 },
-  boostStart: { file: 'boost-start.mp3', gain: 0.75, maxDur: 0.5, fade: 0.15, jitter: 0.03 },
-  wall: { file: 'wall-hit.mp3', gain: 0.8, maxDur: 0.5, fade: 0.15, jitter: 0.06 },
-  passBy: { file: 'pass-by.mp3', gain: 0.7, maxDur: 0.6, fade: 0.2, jitter: 0.04 },
-  sonicBoom: { file: 'sonic-boom.mp3', gain: 0.9, maxDur: 1.6, fade: 0.45, jitter: 0.02 },
-  missileLaunch: { file: 'missile-launch.mp3', gain: 0.75, maxDur: 0.6, fade: 0.2, jitter: 0.04 },
+  laser: { file: 'laser.mp3', gain: 0.6, maxDur: 0.45, fade: 0.1, jitter: 0.06 },
+  laserHit: { file: 'laser-hit.mp3', gain: 0.75, maxDur: 0.3, fade: 0.1, jitter: 0.05 },
+  hullHit: { file: 'hull-hit.mp3', gain: 2.4, maxDur: 0.5, fade: 0.15, jitter: 0.04 },
+  shieldHit: { file: 'shield-hit.mp3', gain: 1.5, maxDur: 0.5, fade: 0.15, jitter: 0.04 },
+  explosion: { file: 'explosion.mp3', gain: 0.85, maxDur: 1.1, fade: 0.35, jitter: 0.05 },
+  demolition: { file: 'demolition.mp3', gain: 0.85, maxDur: 1.6, fade: 0.45, jitter: 0.03 },
+  boostStart: { file: 'boost-start.mp3', gain: 0.55, maxDur: 0.5, fade: 0.15, jitter: 0.03 },
+  wall: { file: 'wall-hit.mp3', gain: 1.6, maxDur: 0.5, fade: 0.15, jitter: 0.06 },
+  passBy: { file: 'pass-by.mp3', gain: 1.05, maxDur: 0.6, fade: 0.2, jitter: 0.04 },
+  sonicBoom: { file: 'sonic-boom.mp3', gain: 1.6, maxDur: 1.6, fade: 0.45, jitter: 0.02 },
+  missileLaunch: { file: 'missile-launch.mp3', gain: 1.05, maxDur: 0.6, fade: 0.2, jitter: 0.04 },
   // The recording runs 2 s; the synthesized pad zing is ~0.2 s (~0.5 s for a big pad).
-  boostPad: { file: 'boost-pad.mp3', gain: 0.7, maxDur: 0.6, fade: 0.25, jitter: 0.03 },
+  boostPad: { file: 'boost-pad.mp3', gain: 0.85, maxDur: 0.6, fade: 0.25, jitter: 0.03 },
 };
 
 /** Fetches the files early and decodes them into an AudioContext later. */
@@ -79,7 +81,11 @@ export class SampleBank {
           .catch(() => {}),
       );
     }
-    this._decoding = Promise.all(jobs).then(() => this.buffers);
+    this._decoding = Promise.all(jobs).then(() => {
+      const n = this.loaded().length;
+      if (typeof console !== 'undefined' && !this._quiet) console.info(`[sfx] ${n}/${this._bytes.size} recorded effects ready`);
+      return this.buffers;
+    });
     return this._decoding;
   }
 

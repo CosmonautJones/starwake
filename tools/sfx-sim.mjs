@@ -20,7 +20,7 @@ const readme = readFileSync(path.join(root, 'assets/sfx/README.md'), 'utf8');
 const files = Object.create(null);
 for (const [name, s] of Object.entries(SAMPLES)) {
   if (!s.file || !/\.mp3$/.test(s.file)) fail(`${name}: file should be an .mp3 (got ${s.file})`);
-  if (!(s.gain > 0 && s.gain <= 1.5)) fail(`${name}: gain ${s.gain} out of range`);
+  if (!(s.gain > 0 && s.gain <= 3)) fail(`${name}: gain ${s.gain} out of range`);
   if (!(s.maxDur > 0 && s.maxDur <= 5)) fail(`${name}: maxDur ${s.maxDur} out of range`);
   if (!(s.fade > 0 && s.fade < s.maxDur)) fail(`${name}: fade ${s.fade} should be under maxDur`);
   if (!(s.jitter >= 0 && s.jitter < 0.2)) fail(`${name}: jitter ${s.jitter} out of range`);
@@ -92,6 +92,7 @@ for (const k of ['Gain', 'Oscillator', 'BiquadFilter', 'BufferSource', 'StereoPa
 const mp3 = Uint8Array.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]);
 const manifest = { a: { file: 'a.mp3' }, gone: { file: 'gone.mp3' }, junk: { file: 'junk.mp3' }, boom: { file: 'boom.mp3' } };
 const bank = new SampleBank(manifest, 'x/');
+bank._quiet = true;
 bank.fetchAll(async (url) => {
   if (url === 'x/gone.mp3') return { ok: false };
   if (url === 'x/boom.mp3') throw new Error('network');
@@ -104,6 +105,7 @@ if (got !== 'a') fail(`SampleBank should load only the good file, loaded: ${got 
 
 // --- 4. AudioEngine uses recordings, falls back, and honours the Synth style ----------------------
 const real = new SampleBank();
+real._quiet = true;
 real.fetchAll(async (url) => {
   const name = Object.keys(SAMPLES).find((n) => url.endsWith('/' + SAMPLES[n].file));
   if (name === 'shieldHit') return { ok: false }; // pretend one file failed to download
