@@ -575,8 +575,17 @@ export class FlightRace {
       this.pads.events.length = 0;
     }
     if (this.player && racing && !this.player.sim.dead) this._nearMiss(dt);
-    this.weapons.update(dt, ships.filter((s) => s.connected));
-    this.world.update(dt, ships.map((s) => ({ id: s.id, pos: s.sim.pos, dead: s.sim.dead || !s.connected, radius: s.sim.p.radius, local: s.local })));
+    // Reused lists (this runs every physics step: no fresh arrays or objects per step).
+    const live = this._liveList || (this._liveList = []), bodies = this._bodyList || (this._bodyList = []);
+    live.length = 0;
+    for (const s of ships) if (s.connected) live.push(s);
+    this.weapons.update(dt, live);
+    bodies.length = ships.length;
+    for (let i = 0; i < ships.length; i++) {
+      const s = ships[i], b = bodies[i] || (bodies[i] = {});
+      b.id = s.id; b.pos = s.sim.pos; b.dead = s.sim.dead || !s.connected; b.radius = s.sim.p.radius; b.local = s.local;
+    }
+    this.world.update(dt, bodies);
     this._weaponEvents();
     this._worldEvents();
     if (this.hz) {
