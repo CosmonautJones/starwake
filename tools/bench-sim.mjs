@@ -1,7 +1,7 @@
 // Checks the benchmark stats and the dynamic-resolution controller with made-up frame times.
 // A GPU-bound frame costs base * scale^2 (pixels scale with the square), and the display's
 // vsync rounds every frame up to a whole number of refreshes.
-import { summarize, DynamicResolution, percentile, GpuTimer, reportText } from '../js/core/bench.js';
+import { summarize, DynamicResolution, percentile, GpuTimer, reportText, Bench, hitchLine } from '../js/core/bench.js';
 
 let failed = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) failed++; };
@@ -98,6 +98,33 @@ for (const gpu of [true, false]) {
 }
 
 check(reportText(null).includes('no frames'), 'report text copes with an empty run');
+
+// Hitch log: a stall right after an explosion that compiled two shaders is named as such;
+// steady frames and events long before a stall are not blamed.
+{
+  const b = new Bench({ seconds: 5 });
+  b.begin();
+  let programs = 40, geometries = 100;
+  const step = (ms) => b.frame({ ms, update: 1, render: 2, calls: 100, tris: 1000, programs, geometries, textures: 10 });
+  for (let i = 0; i < 60; i++) step(16.7);
+  b.event('boost');
+  for (let i = 0; i < 60; i++) step(16.7);
+  b.event('explosion'); b.event('explosion'); b.event('debris');
+  programs += 2; geometries += 1;
+  step(84);
+  for (let i = 0; i < 400 && !b.done; i++) step(16.7);
+  const r = b.report();
+  check(r.hitchLog.length === 1, 'hitch log: one stall logged among steady frames');
+  const h = r.hitchLog[0];
+  check(h.programs === 2 && h.geometries === 1 && h.ms === 84, 'hitch log: counts the new shaders and upload on the stalled frame');
+  check(h.events.join() === 'explosion,debris', 'hitch log: names recent events once each, not the boost two seconds earlier');
+  check(r.compiled === 2 && r.uploads === 1, 'hitch log: totals what was first used mid-run');
+  check(hitchLine(h) === 'Hitch at 2.1 s: 84 ms · 2 new shaders · 1 upload · after explosion, debris', 'hitch line reads plainly');
+  const text = reportText(r, { prewarm: '57 shaders in 310 ms' });
+  check(text.includes('Mid-run: 2 shaders compiled, 1 buffers or textures uploaded · prewarm 57 shaders in 310 ms') && text.includes('Hitch at 2.1 s'), 'report lists the prewarm and each hitch');
+  b.event('late');
+  check(b.events.at(-1).type !== 'late', 'events after the run are ignored');
+}
 
 if (failed) { console.error(`${failed} bench check(s) failed`); process.exit(1); }
 console.log('bench-sim: all checks passed');

@@ -31,6 +31,8 @@ const AI_NAMES = ['Vex', 'Nova', 'Kestrel', 'Rook', 'Aurora', 'Juno', 'Talon', '
 const params = new URLSearchParams(location.search);
 // The benchmark: a fixed field on the heaviest course, autopiloted, timed from the start lights.
 const BENCH = { track: 'shatter', ai: 7, laps: 3, seed: 20261208, seconds: 40 };
+// Too frequent to help name a hitch's cause.
+const NOISY_EVENTS = new Set(['laser', 'hitConfirm', 'passBy', 'alienFire', 'scrape', 'locking']);
 
 class App {
   constructor() {
@@ -198,7 +200,60 @@ class App {
     });
     // Let the pack spread out before anyone sees it.
     this.attract.warmup(6);
+    await this.prewarmStage(this.attract);
     this.setStage(this.attract);
+  }
+
+  /**
+   * Gets a stage ready to draw without stalls, while the loading screen is up:
+   * - compiles every shader in the scene, hidden effect pools included, against the composer's
+   *   buffer (programs differ between drawing to a buffer and to the screen, so compiling
+   *   for the wrong one leaves the real ones to compile mid-race),
+   * - draws the whole scene once with culling off and everything shown, so every mesh and
+   *   texture is on the GPU before the start,
+   * - runs the post passes once with the speed pass on, so the first boost doesn't compile it.
+   * Returns a short summary for the benchmark report.
+   */
+  async prewarmStage(stage) {
+    const r = this.renderer;
+    const t0 = performance.now();
+    const before = r.info.programs?.length ?? 0;
+    const prevTarget = r.getRenderTarget();
+    const target = this.composer ? this.composer.readBuffer : null;
+    const w = window.innerWidth, h = window.innerHeight;
+    stage.resize?.(w, h);
+    const shown = [], culled = [];
+    try {
+      r.setRenderTarget(target);
+      stage.debris?.prewarm?.(r, stage.camera);
+      await r.compileAsync(stage.scene, stage.camera);
+      stage.scene.traverse((o) => {
+        if (!o.visible && !(o.geometry && !o.geometry.attributes.position)) { shown.push(o); o.visible = true; }
+        if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+      });
+      r.setRenderTarget(target);
+      r.render(stage.scene, stage.camera);
+    } catch (err) {
+      console.warn('Prewarm skipped:', err);
+    } finally {
+      for (const o of shown) o.visible = false;
+      for (const o of culled) o.frustumCulled = true;
+      r.setRenderTarget(prevTarget);
+    }
+    if (this.composer) {
+      const sp = this.speedPass, was = sp?.enabled;
+      try {
+        if (sp) sp.enabled = true;
+        this.renderPass.scene = stage.scene; this.renderPass.camera = stage.camera;
+        this.composer.render();
+      } catch (err) { console.warn('Prewarm of the post passes skipped:', err); }
+      finally { if (sp) sp.enabled = was; }
+    }
+    const compiled = (r.info.programs?.length ?? 0) - before;
+    const ms = performance.now() - t0;
+    const note = `${compiled} shaders in ${Math.round(ms)} ms`;
+    console.info(`Prewarm: ${note}`);
+    return note;
   }
 
   setStage(stage) {
@@ -261,7 +316,7 @@ class App {
       seconds: BENCH.seconds,
       info: {
         version: versionLabel(), course: this.race.def.name, quality: this.settings.quality[0].toUpperCase() + this.settings.quality.slice(1),
-        size: `${c.width}×${c.height}`, gpu: this.gpuName, gpuTimer: this.gpuTimer.available,
+        size: `${c.width}×${c.height}`, gpu: this.gpuName, gpuTimer: this.gpuTimer.available, prewarm: this._prewarm,
       },
     });
     this.hud?.hint('Benchmark: the autopilot is flying. Press Esc to stop.');
@@ -353,6 +408,8 @@ class App {
       this.screens.show('error', { message: `Couldn't load the ${battle ? 'arena' : 'course'}: ${err.message}` });
       return;
     }
+    this._prewarm = await this.prewarmStage(this.race);
+    if (mode === 'multi' && !this.net) return; // dropped while warming up
     this.run = new RunTracker(); // career: laps, clean laps, demolitions for the results
     this.hud = new Hud(this.hudRoot, this.race);
     this.hud.hint(this.input.activeDevice === 'gamepad'
@@ -402,6 +459,7 @@ class App {
     const a = this.audio;
     this.run?.event(e);
     this.feel.event(e);
+    if (this.bench && !NOISY_EVENTS.has(e.type)) this.bench.event(e.type);
     switch (e.type) {
       case 'countdown': a.play('countdown'); hud?.center(String(e.n), 'count'); break;
       case 'go': this.bench?.begin(); a.play('go'); hud?.center('Go', 'go'); hud?.hint(''); break;
@@ -592,7 +650,11 @@ class App {
   _measure(ms, update, render) {
     const gpu = this.gpuTimer.poll();
     const info = this.renderer.info.render;
-    const sample = { ms, update, render, gpu, calls: info.calls, tris: info.triangles };
+    const mem = this.renderer.info.memory;
+    const sample = {
+      ms, update, render, gpu, calls: info.calls, tris: info.triangles,
+      programs: this.renderer.info.programs?.length ?? 0, geometries: mem.geometries, textures: mem.textures,
+    };
     if (this.bench) {
       if (this.bench.frame(sample)) this.finishBenchmark();
       else this._benchProgress();

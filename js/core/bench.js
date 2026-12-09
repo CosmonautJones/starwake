@@ -54,8 +54,19 @@ export class Bench {
     this.startedAt = null;
     this.elapsed = 0;
     this.done = false;
+    this.hitchLog = []; // each hitch: when, how long, what was new on the GPU, what just happened
+    this.events = []; // recent race events { t, type }
+    this.ema = null;
+    this.prev = null; // last frame's GPU resource counts
+    this.compiled = 0; this.uploads = 0; // shaders and buffers/textures that first appeared mid-run
   }
   begin() { this.startedAt = 0; }
+  /** A race event (explosion, boost, set-piece…), kept briefly so a hitch can name its cause. */
+  event(type) {
+    if (!this.running) return;
+    this.events.push({ t: this.elapsed, type });
+    if (this.events.length > 64) this.events.shift();
+  }
   get running() { return this.startedAt != null && !this.done; }
   get progress() { return this.startedAt == null ? 0 : Math.min(1, this.elapsed / this.seconds); }
   /** Adds one frame; returns true on the frame that completes the run. */
@@ -65,10 +76,35 @@ export class Bench {
     if (sample.ms > 250) return false;
     this.samples.push(sample);
     this.elapsed += sample.ms / 1000;
+    // New shader programs, buffers or textures mid-run are the usual cause of a one-off stall.
+    const cur = { programs: sample.programs ?? 0, geometries: sample.geometries ?? 0, textures: sample.textures ?? 0 };
+    const prev = this.prev || cur;
+    const fresh = {
+      programs: Math.max(0, cur.programs - prev.programs),
+      geometries: Math.max(0, cur.geometries - prev.geometries),
+      textures: Math.max(0, cur.textures - prev.textures),
+    };
+    this.prev = cur;
+    this.compiled += fresh.programs;
+    this.uploads += fresh.geometries + fresh.textures;
+    const base = this.ema ?? sample.ms;
+    if (sample.ms > Math.max(25, base * 2)) {
+      const since = this.elapsed - 0.35;
+      this.hitchLog.push({
+        at: this.elapsed, ms: sample.ms, ...fresh,
+        events: [...new Set(this.events.filter((e) => e.t >= since).map((e) => e.type))],
+      });
+    } else {
+      this.ema = this.ema == null ? sample.ms : this.ema + (sample.ms - this.ema) * 0.05;
+    }
     if (this.elapsed >= this.seconds) { this.done = true; return true; }
     return false;
   }
-  report() { return summarize(this.samples); }
+  report() {
+    const r = summarize(this.samples);
+    if (r) { r.hitchLog = this.hitchLog.slice(); r.compiled = this.compiled; r.uploads = this.uploads; }
+    return r;
+  }
 }
 
 /** The report as plain lines, for the Copy button and the console. */
@@ -81,8 +117,20 @@ export function reportText(r, info = {}) {
     `Average ${Math.round(r.avgFps)} fps · 1% low ${Math.round(r.low1Fps)} fps · 99th percentile ${f(r.p99Ms)} ms · worst ${f(r.worstMs)} ms · ${r.hitches} hitches`,
     `CPU: update ${f(r.updateMs, 2)} ms · render ${f(r.renderMs, 2)} ms · GPU ${r.gpuMs == null ? 'not measurable in this browser' : `${f(r.gpuMs, 2)} ms (95th ${f(r.gpuP95Ms, 2)} ms)`}`,
     `${r.calls} draw calls · ${tris} triangles · ${r.frames} frames over ${f(r.seconds, 1)} s`,
+    r.compiled != null ? `Mid-run: ${r.compiled} shaders compiled, ${r.uploads} buffers or textures uploaded${info.prewarm ? ` · prewarm ${info.prewarm}` : ''}` : '',
+    ...(r.hitchLog || []).slice(0, 10).map(hitchLine),
     info.gpu ? `Graphics: ${info.gpu}` : '',
   ].filter(Boolean).join('\n');
+}
+
+/** One hitch as a line: "Hitch at 12.3 s: 84 ms · 2 new shaders · after explosion, debris". */
+export function hitchLine(h) {
+  const parts = [`Hitch at ${h.at.toFixed(1)} s: ${Math.round(h.ms)} ms`];
+  if (h.programs) parts.push(`${h.programs} new shader${h.programs > 1 ? 's' : ''}`);
+  const up = (h.geometries || 0) + (h.textures || 0);
+  if (up) parts.push(`${up} upload${up > 1 ? 's' : ''}`);
+  if (h.events?.length) parts.push(`after ${h.events.join(', ')}`);
+  return parts.join(' · ');
 }
 
 /**
