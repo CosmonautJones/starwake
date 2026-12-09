@@ -35,6 +35,7 @@ import { Cockpit } from '../space/cockpit.js';
 import { createSetpieces } from './setpieces.js';
 import { buildSetpieceViews } from '../space/setpieceView.js';
 import { sceneQuality } from '../core/quality.js';
+import { MotionSmoother } from '../core/smoothing.js';
 
 const FIXED_DT = 1 / 120;
 const COUNTDOWN = 3;
@@ -152,6 +153,10 @@ export class FlightRace {
     this.stateTime = 0;
     this.raceTime = 0;
     this.acc = 0;
+    // Ships are drawn where they'll be when the frame is seen, so motion stays even on 144 Hz
+    // and other screens that don't divide the 120 Hz simulation (see core/smoothing.js).
+    this.smoother = new MotionSmoother(() => ({ pos: new THREE.Vector3(), quat: new THREE.Quaternion() }));
+    this._simList = [];
     this.countdownShown = -1;
     this.paused = false;
     this.results = null;
@@ -458,7 +463,7 @@ export class FlightRace {
   update(dt, input, render = true) {
     if (this.hitStop > 0 && !this.paused) { this.hitStop -= dt; dt *= HIT_STOP_SCALE; }
     this.time += dt;
-    if (this.paused && this.mode !== 'multi') { if (render) this._render(dt); return; }
+    if (this.paused && this.mode !== 'multi') { if (render) this._renderSmoothed(dt); return; }
 
     this.stateTime += dt;
     if (this.o.goAt && (this.state === 'intro' || this.state === 'countdown')) {
@@ -490,6 +495,7 @@ export class FlightRace {
     this.acc = Math.min(this.acc + dt, 0.1);
     while (this.acc >= FIXED_DT) {
       this.acc -= FIXED_DT;
+      for (const e of this.entities) if (e.local) this.smoother.beforeStep(e.sim);
       this._step(FIXED_DT, racing, input);
       this.replays?.step(FIXED_DT, racing);
       if (racing) this.ghostRun?.step(FIXED_DT, this.player);
@@ -509,7 +515,15 @@ export class FlightRace {
       if (expired) this.killFeed = this.killFeed.filter((k) => k.t > 0);
     }
     this.incoming = this.player ? this.weapons.incomingFor(this.player.id) : false;
-    if (render) this._render(dt);
+    if (render) this._renderSmoothed(dt);
+  }
+
+  /** Draws with every simulated ship carried forward by the leftover fraction of a step. */
+  _renderSmoothed(dt) {
+    const list = this._simList; list.length = 0;
+    for (const e of this.entities) if (e.local) list.push(e.sim);
+    this.smoother.apply(list, this.acc / FIXED_DT);
+    try { this._render(dt); } finally { this.smoother.restore(); }
   }
 
   _step(dt, racing, input) {
