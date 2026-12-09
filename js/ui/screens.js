@@ -317,6 +317,7 @@ export class Screens {
             ${slider('sfxVol', 'Effects', s.sfxVol)}
             ${slider('musicVol', 'Music', s.musicVol)}
             <div class="field"><span>Effects style</span><div class="seg" data-k="sfxStyle">${[['studio', 'Studio'], ['synth', 'Synth']].map(([v, l]) => `<button data-v="${v}" class="${(s.sfxStyle || 'studio') === v ? 'is-on' : ''}">${l}</button>`).join('')}</div><small class="field-note">Studio plays recorded effects for lasers, hits, explosions, boosts and impacts. Synth plays the original synthesized ones.</small></div>
+            <div class="field"><span>Music style</span><div class="seg" data-k="musicStyle">${[['studio', 'Studio'], ['synth', 'Synth']].map(([v, l]) => `<button data-v="${v}" class="${(s.musicStyle || 'studio') === v ? 'is-on' : ''}">${l}</button>`).join('')}</div><small class="field-note">Studio plays the recorded menu theme and race track. Synth plays the adaptive synthesized music that follows the race.</small></div>
           </div>
           <div class="panel">
             <h3>Graphics</h3>

@@ -16,6 +16,7 @@ import { VERSION, BUILT, versionLabel } from './version.js';
 import { loadCareer, recordRun, RunTracker } from './core/career.js';
 import { AudioEngine } from './core/audio.js';
 import { SampleBank } from './core/samples.js';
+import { MusicBank } from './core/music.js';
 import { Input } from './core/input.js';
 import { RaceFeel } from './core/feel.js';
 import { mulberry32, randomId, $ } from './core/util.js';
@@ -58,6 +59,11 @@ class App {
     this.sfxBank = new SampleBank();
     this.sfxBank.fetchAll();
     this.audio.useSamples(this.sfxBank);
+    // Recorded music: the menu theme downloads now; the race track only after the menu theme is
+    // decoded (see js/core/music.js), so the two never compete with the game's own loading.
+    this.musicBank = new MusicBank();
+    if (params.get('music') !== 'synth' && this.settings.musicStyle !== 'synth') this.musicBank.fetch('menu');
+    this.audio.useMusic(this.musicBank);
     this.input = new Input(window);
     this.input.setOptions({ sensitivity: this.settings.mouseSens, invertY: this.settings.invertY, rumble: this.settings.rumble !== false });
     this.touch = new TouchControls(this); // phones: thumb stick + buttons (does nothing elsewhere)
@@ -176,6 +182,9 @@ class App {
     // ?sfx=synth (or studio) overrides the setting, for quick A/B listening.
     const forced = params.get('sfx');
     this.audio.setSfxStyle(forced === 'synth' || forced === 'studio' ? forced : s.sfxStyle || 'studio');
+    // ?music=synth (or studio) likewise for the music.
+    const fm = params.get('music');
+    this.audio.setMusicStyle(fm === 'synth' || fm === 'studio' ? fm : s.musicStyle || 'studio');
   }
 
   saveSettings(patch) {
@@ -422,7 +431,8 @@ class App {
       return;
     }
     // Decode the recorded effects alongside the shader warm-up (capped, so a slow download never holds the start).
-    const [prewarm] = await Promise.all([this.prewarmStage(this.race), this.audio.samplesReady(1500)]);
+    // The race track decodes in the same wait, so it's ready on Go.
+    const [prewarm] = await Promise.all([this.prewarmStage(this.race), this.audio.samplesReady(1500), this.audio.musicReady('race', 2500)]);
     this._prewarm = prewarm;
     if (mode === 'multi' && !this.net) return; // dropped while warming up
     this.run = new RunTracker(); // career: laps, clean laps, demolitions for the results
