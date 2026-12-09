@@ -352,7 +352,14 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .error-screen h2 { color: var(--text); }
 .error-screen p { color: var(--muted); }
 
-.results-card { width: min(900px, 94vw); max-height: 92vh; overflow: auto; padding: 28px 32px 30px; border-radius: 32px; }
+.results-card {
+  width: min(900px, 94vw); max-height: 92vh; max-height: 92dvh; padding: 28px 32px 30px; border-radius: 32px;
+  /* A column whose standings scroll, so the buttons always stay on screen (1280x720 and smaller). */
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.results-card > * { flex: none; }
+.results-card > .standings-wrap { flex: 0 1 auto; min-height: 96px; overflow-y: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 0 6px; }
+.results-actions { margin-top: 14px; }
 .results-track { color: var(--muted); margin: 0; font-weight: 600; }
 .results-card h2 { font: 800 clamp(30px, 3.8vw, 52px)/1.05 var(--display); letter-spacing: -0.03em; margin: 4px 0 12px; transform: skewX(-9deg); transform-origin: left; }
 .results-card h2.win { background: linear-gradient(100deg, #fff1c2, var(--gold) 45%, var(--nitro)); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 22px rgba(255, 170, 60, 0.45)); }
@@ -600,7 +607,20 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .toast.error { border-color: var(--bad); }
 .toast.out { opacity: 0; transition: opacity 0.5s; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-10px); } }
-#fps { position: fixed; bottom: 6px; left: 50%; transform: translateX(-50%); font: 600 12px var(--ui); color: var(--muted); z-index: 30; }
+#fps { position: fixed; bottom: 6px; left: 50%; transform: translateX(-50%); font: 600 12px var(--ui); color: var(--muted); z-index: 30; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------- benchmark */
+.bench-bar { position: fixed; top: 16px; right: 16px; z-index: 35; display: grid; gap: 6px; padding: 9px 14px; min-width: 200px; border-radius: 12px; background: var(--glass-strong); border: 1px solid var(--edge-hi); font: 600 13px var(--ui); font-variant-numeric: tabular-nums; pointer-events: none; }
+.bench-bar i { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.bench-bar b { display: block; height: 100%; width: 0; background: var(--ion); transition: width 0.25s linear; }
+.screen.bench { align-items: center; justify-content: center; }
+.bench-card { width: min(560px, 92vw); max-height: 92vh; max-height: 92dvh; overflow-y: auto; padding: 28px 32px 30px; border-radius: 32px; }
+.bench-table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-variant-numeric: tabular-nums; }
+.bench-table th { text-align: left; font-weight: 500; color: var(--muted); padding: 6px 0; }
+.bench-table td { text-align: right; font-weight: 600; padding: 6px 0; }
+.bench-table small { color: var(--muted); font-weight: 400; }
+.bench-table tr + tr { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.bench-field { margin-top: 6px; }
 
 /* ------------------------------------------------------------- responsive */
 @media (max-width: 1100px) {
@@ -631,6 +651,12 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
   .setup-opts .note { font-size: 13.5px; margin-top: 4px; }
   .setup-opts .primary { margin-top: 10px; }
   .screen-head { margin-bottom: 22px; }
+  .results-card { padding: 18px 24px 20px; border-radius: 26px; }
+  .results-card h2 { font-size: clamp(26px, 3vw, 40px); margin-bottom: 8px; }
+  .results-card .badges { margin-bottom: 10px; }
+  .standings { font-size: 14px; border-spacing: 0 3px; }
+  .standings td { padding: 6px 10px; }
+  .standings .pos { font-size: 15px; }
 }
 @media (max-height: 700px) {
   .setup-opts { display: flex; flex-direction: column; }

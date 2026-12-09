@@ -7,6 +7,9 @@
 // ringRadius / ringSpacing: size and spacing of the optional boost gates.
 // features: what fills the tunnel and the space around it. `at` / `from`..`to` are
 //           fractions of the lap. Breakables and pickups are placed with a seeded RNG.
+// setpieces: optional scripted spectacle on the final lap (js/flight/setpieces.js):
+//           [{ kind: 'freighterBreach', at }] blows up the wreck at `at` as you pass it;
+//           [{ kind: 'stationSalute', at }] fires fireworks round the station at `at`.
 // theme:    sky/lighting (see js/space/sky.js for the schema) plus accent colours.
 // crossings: intentional close passes between far-apart stretches of tube, { a, b, span,
 //           clearance }: stretches round a and b (+-span) may come within `clearance` metres
@@ -41,6 +44,8 @@ export const COURSES = [
       { type: 'scatter', prop: 'cargo', from: 0.82, to: 0.97, count: 6, spread: [30, 90] },
       { type: 'boulders', from: 0.42, to: 0.62, count: 7, size: [28, 60], clear: 70 },
     ],
+    // The station fires a fireworks salute as you thread it on the final lap.
+    setpieces: [{ kind: 'stationSalute', at: 0.31 }],
     belts: [
             { center: [400, -100, -300], radius: 2600, thickness: 600, count: 260, inner: 1900, kind: 'rock', shape: 'cloud', sizeRange: [6, 70] },
     ],
@@ -69,6 +74,8 @@ export const COURSES = [
       [-1260, 40, -700], [-1180, 240, -300], [-860, 320, -60], [-480, 260, 80], [-300, 120, 420],
       [-480, -40, 760], [-120, -120, 1020], [320, -60, 920], [460, 40, 520], [260, 30, 180],
     ],
+    // The freighter's reactor blows as you pass it on the final lap (js/flight/setpieces.js).
+    setpieces: [{ kind: 'freighterBreach', at: 0.36 }],
     features: [
       { type: 'wreck', at: 0.36, side: 1, offset: 190 },
       { type: 'field', from: 0.06, to: 0.3, count: 46, kind: 'asteroid', spread: [20, 150], size: [3, 11] },
@@ -163,6 +170,8 @@ export const COURSES = [
       { type: 'scatter', prop: 'cargo', from: 0.84, to: 0.97, count: 6, spread: [25, 90] },
       { type: 'landmark', prop: 'monolith', at: 0.08, side: -1, offset: 150, scale: 1.8 },
     ],
+    // The station fires a fireworks salute as you thread it on the final lap.
+    setpieces: [{ kind: 'stationSalute', at: 0.5 }],
     belts: [
       { center: [-200, 100, -1300], radius: 2400, thickness: 700, count: 700, inner: 1500, kind: 'rock', shape: 'cloud', sizeRange: [6, 70] },
     ],
@@ -207,6 +216,8 @@ export const COURSES = [
       { type: 'wreck', at: 0.47, side: 1, offset: 210 },
       { type: 'landmark', prop: 'monolith', at: 0.9, side: 1, offset: 150, scale: 2 },
     ],
+    // The freighter beside the course blows its reactor as you pass it on the final lap.
+    setpieces: [{ kind: 'freighterBreach', at: 0.47 }],
     belts: [
       { center: [900, -40, -500], radius: 2400, thickness: 800, count: 800, inner: 1500, kind: 'rock', shape: 'cloud', sizeRange: [6, 80] },
     ],

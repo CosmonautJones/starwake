@@ -32,6 +32,10 @@ import { clamp, damp, hashString, mulberry32 } from '../core/util.js';
 import { ReplayDirector } from './replay.js';
 import { GhostRun } from '../space/ghostView.js';
 import { Cockpit } from '../space/cockpit.js';
+import { createSetpieces } from './setpieces.js';
+import { buildSetpieceViews } from '../space/setpieceView.js';
+import { sceneQuality } from '../core/quality.js';
+import { MotionSmoother } from '../core/smoothing.js';
 
 const FIXED_DT = 1 / 120;
 const COUNTDOWN = 3;
@@ -64,7 +68,9 @@ export class FlightRace {
     this.o = o;
     this.mode = o.mode;
     this.settings = o.settings || {};
-    this.quality = this.settings.quality || 'high';
+    // Ultra draws the High scene at a higher resolution (see main.js) with a little more in it.
+    this.ultra = this.settings.quality === 'ultra';
+    this.quality = sceneQuality(this.settings.quality);
     this.laps = o.laps;
     this.seed = o.seed ?? 1;
     this.net = o.net || null;
@@ -98,10 +104,10 @@ export class FlightRace {
     this.tunnel = this.battle ? null : new Tunnel(this.scene, this.course, { color: this.def.theme.accent, quality: this.quality });
     this.pickupViews = new Map();
 
-    this.sparks = new Sparks(this.scene, this.quality === 'low' ? 300 : 700);
-    this.shatter = new Shatter(this.scene, { max: this.quality === 'low' ? 250 : 500 });
+    this.sparks = new Sparks(this.scene, this.quality === 'low' ? 300 : this.ultra ? 1000 : 700);
+    this.shatter = new Shatter(this.scene, { max: this.quality === 'low' ? 250 : this.ultra ? 700 : 500 });
     this.explosions = new Explosions(this.scene, { max: 24 });
-    this.dust = this.mode === 'attract' ? null : new SpaceDust(this.scene, { count: this.quality === 'low' ? 300 : 700 });
+    this.dust = this.mode === 'attract' ? null : new SpaceDust(this.scene, { count: this.quality === 'low' ? 300 : this.ultra ? 1100 : 700 });
     // Destruction: ships and rocks break into real tumbling pieces.
     this.debris = new Debris(this.scene, {
       quality: this.quality, reduceMotion: !!this.settings.reduceMotion,
@@ -112,6 +118,15 @@ export class FlightRace {
     this.speedFx = this.mode === 'attract' ? null : new SpeedFX(this.scene, this.camera, { quality: this.quality, reduceMotion: !!this.settings.reduceMotion, level: this.settings.speedEffects });
     // Sparks pouring off any ship grinding the tunnel wall (race only).
     this.scrapeFx = this.battle ? null : new ScrapeSparks(this.scene, { quality: this.quality });
+    // Set-pieces (race only): scripted spectacle timed to the ship you're watching. Cosmetic
+    // and local to each client, like the boost pad effects, so nothing is synced.
+    this.setpieces = this.battle ? [] : createSetpieces(this.def, { laps: this.laps, length: this.course.length });
+    this.setpieceViews = this.setpieces.length ? buildSetpieceViews(this.setpieces, {
+      scene: this.scene, course: this.course, items: this.world.items, views: this.itemViews, camera: this.camera,
+      fx: { sparks: this.sparks, explosions: this.explosions, shatter: this.shatter, speedFx: this.speedFx },
+      quality: this.quality, reduceMotion: !!this.settings.reduceMotion, emit: (ev) => this.onEvent(ev),
+      colors: [this.def.theme?.accent || '#5ee7ff', '#ffc94a', '#ff5ea8', '#ffffff'].map((c) => new THREE.Color(c)),
+    }) : [];
     this.weapons = new WeaponSystem(this.world);
     this.weaponView = new WeaponView(this.scene, this.weapons, { quality: this.quality });
 
@@ -138,6 +153,10 @@ export class FlightRace {
     this.stateTime = 0;
     this.raceTime = 0;
     this.acc = 0;
+    // Ships are drawn where they'll be when the frame is seen, so motion stays even on 144 Hz
+    // and other screens that don't divide the 120 Hz simulation (see core/smoothing.js).
+    this.smoother = new MotionSmoother(() => ({ pos: new THREE.Vector3(), quat: new THREE.Quaternion() }));
+    this._simList = [];
     this.countdownShown = -1;
     this.paused = false;
     this.results = null;
@@ -444,7 +463,7 @@ export class FlightRace {
   update(dt, input, render = true) {
     if (this.hitStop > 0 && !this.paused) { this.hitStop -= dt; dt *= HIT_STOP_SCALE; }
     this.time += dt;
-    if (this.paused && this.mode !== 'multi') { if (render) this._render(dt); return; }
+    if (this.paused && this.mode !== 'multi') { if (render) this._renderSmoothed(dt); return; }
 
     this.stateTime += dt;
     if (this.o.goAt && (this.state === 'intro' || this.state === 'countdown')) {
@@ -476,6 +495,7 @@ export class FlightRace {
     this.acc = Math.min(this.acc + dt, 0.1);
     while (this.acc >= FIXED_DT) {
       this.acc -= FIXED_DT;
+      for (const e of this.entities) if (e.local) this.smoother.beforeStep(e.sim);
       this._step(FIXED_DT, racing, input);
       this.replays?.step(FIXED_DT, racing);
       if (racing) this.ghostRun?.step(FIXED_DT, this.player);
@@ -495,7 +515,15 @@ export class FlightRace {
       if (expired) this.killFeed = this.killFeed.filter((k) => k.t > 0);
     }
     this.incoming = this.player ? this.weapons.incomingFor(this.player.id) : false;
-    if (render) this._render(dt);
+    if (render) this._renderSmoothed(dt);
+  }
+
+  /** Draws with every simulated ship carried forward by the leftover fraction of a step. */
+  _renderSmoothed(dt) {
+    const list = this._simList; list.length = 0;
+    for (const e of this.entities) if (e.local) list.push(e.sim);
+    this.smoother.apply(list, this.acc / FIXED_DT);
+    try { this._render(dt); } finally { this.smoother.restore(); }
   }
 
   _step(dt, racing, input) {
@@ -564,8 +592,17 @@ export class FlightRace {
       this.pads.events.length = 0;
     }
     if (this.player && racing && !this.player.sim.dead) this._nearMiss(dt);
-    this.weapons.update(dt, ships.filter((s) => s.connected));
-    this.world.update(dt, ships.map((s) => ({ id: s.id, pos: s.sim.pos, dead: s.sim.dead || !s.connected, radius: s.sim.p.radius, local: s.local })));
+    // Reused lists (this runs every physics step: no fresh arrays or objects per step).
+    const live = this._liveList || (this._liveList = []), bodies = this._bodyList || (this._bodyList = []);
+    live.length = 0;
+    for (const s of ships) if (s.connected) live.push(s);
+    this.weapons.update(dt, live);
+    bodies.length = ships.length;
+    for (let i = 0; i < ships.length; i++) {
+      const s = ships[i], b = bodies[i] || (bodies[i] = {});
+      b.id = s.id; b.pos = s.sim.pos; b.dead = s.sim.dead || !s.connected; b.radius = s.sim.p.radius; b.local = s.local;
+    }
+    this.world.update(dt, bodies);
     this._weaponEvents();
     this._worldEvents();
     if (this.hz) {
@@ -1194,6 +1231,7 @@ export class FlightRace {
     if (this.padFlash) { this.padFlash.t += dt; if (this.padFlash.t > 0.8) this.padFlash = null; }
     if (this.state === 'racing') this._passBys(dt);
     this.debris.update(dt, this.camera, { bounds: this._debrisBounds });
+    this._updateSetpieces(dt);
     if (this.speedFx && this.focus) {
       const fs = this.focus.sim, racingNow = this.state === 'racing';
       let wallPoint = null, wallNormal = null;
@@ -1218,6 +1256,17 @@ export class FlightRace {
     this.hzViews?.update(dt, this.camera);
     if (this.dust) this.dust.update(dt, this.camera.position, this.focus?.sim.vel || _v.set(0, 0, 0));
     this.sky.update(this.camera, dt);
+  }
+
+  /** Run the course set-pieces off the focus ship's lap (they never start in a replay or before the go). */
+  _updateSetpieces(dt) {
+    if (!this.setpieceViews.length) return;
+    const f = this.focus?.sim, L = this.course.length;
+    const s = f ? {
+      lap: f.lap, lapFrac: clamp(f.dist / L - f.lap, 0, 1), speed: Math.max(0, f.forwardSpeed || 0),
+      racing: this.state === 'racing' && !this.replays?.playing, finished: !!f.finished,
+    } : null;
+    for (const { sp, view } of this.setpieceViews) view.update(dt, sp.update(dt, s));
   }
 
   /**
@@ -1496,6 +1545,7 @@ export class FlightRace {
     for (const r of this.ringViews) { this.scene.remove(r.g); r.g.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); }
     this.tunnel?.dispose();
     this.hzViews?.dispose();
+    for (const { view } of this.setpieceViews || []) view.dispose();
     this.debris?.dispose();
     this.speedFx?.dispose();
     this.padViews?.dispose();

@@ -316,7 +316,9 @@ export class SpaceWorld {
   }
 
   // ------------------------------------------------------------------ grid
-  _key(ix, iy, iz) { return ix + ',' + iy + ',' + iz; }
+  /** Grid cell key as a number (a string key made garbage on every lookup, many per step).
+   *  Exact for cells within ±32768 of the origin on each axis (±4900 km at 150 m a cell). */
+  _key(ix, iy, iz) { return ((ix + 32768) * 65536 + (iy + 32768)) * 65536 + (iz + 32768); }
 
   _register(it) {
     for (const c of it.colliders) {
