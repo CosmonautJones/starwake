@@ -26,6 +26,8 @@ Starwake has two modes:
 
 Both modes can carry **hazards** (Off, Light, Normal or Heavy): drifting plasmoids that burn anyone who touches them, and the Vesk, an alien drone faction that ambushes everyone and drops pickups when shot down.
 
+**On a phone**, turn it sideways. A thumb stick appears wherever your left thumb lands and steers; buttons on the right are Boost, Drift, Fire, Missile and Dodge, and throttle is automatic. Tilt steering is optional. Taps anywhere else never steer: with no thumb on the stick the ship flies straight (`npm test` checks this in `tools/touch-sim.mjs`).
+
 ### Racing feel
 
 Ships handle like Rocket League cars in a pod-race tunnel:
@@ -36,7 +38,9 @@ Ships handle like Rocket League cars in a pod-race tunnel:
 - **Dodge**: a quick sideways barrel roll that also knocks away incoming lasers, with a short cooldown.
 - **Near misses** with rocks and rivals top up your boost.
 - Setbacks stay short: stuns are capped and you can't be stun-locked, and respawns never put you ahead of where you were.
+- Fewer wrecks: in a race at most two AI shoot at the same racer, weapons hit a bit softer than in battles, shields come back sooner, and for 8 seconds after a respawn the AI leave you alone and anything that does hit you hits at half strength.
 - **Music that follows the race**: the soundtrack starts sparse on the grid and rises into Go, then builds as you speed up, boost, go supersonic or close on a rival. Lead the race and a melody joins in; on the last lap the key lifts and a lead line kicks in; crossing the line plays a short fanfare.
+- **Set-pieces**: on the final lap of Shatterfield and Rift Forks, the broken freighter outside the tube goes critical as you close on it: a warning beacon, charges down the hull, then the reactor blows with a shockwave and the hulk tumbles away burning. On Corona Run and Helix Braid, the station you thread fires a fireworks salute that spirals on down the tube ahead of you. Each plays off your own ship, so everyone gets the show.
 - **Wall sparks**: grind the tunnel wall and sparks pour off the contact point, for every ship. **Big boost pads** hit with a shockwave ring, a flash and a punch of speed.
 
 ### Ghosts and replays
@@ -79,11 +83,11 @@ Every course has bronze, silver and gold target times, scaled to the number of l
 
 | Wormhole | Difficulty | Character |
 | --- | --- | --- |
-| Corona Run | Easy | A wide tube of long arcs past a ringed gas giant, narrowing through an orbital station |
-| Shatterfield | Medium | Asteroids drifting through the tunnel around a broken freighter |
+| Corona Run | Easy | A wide tube of long arcs past a ringed gas giant, narrowing through an orbital station, which fires a salute on the final lap |
+| Shatterfield | Medium | Asteroids drifting through the tunnel around a broken freighter, whose reactor blows as you pass it on the final lap |
 | Ice Veil | Hard | A narrow tube of tight vertical turns, ice shards and a minefield |
-| Rift Forks | Medium | Rock spines split the tube three times: a wide safe channel, or a tight one with a big boost pad and mines |
-| Helix Braid | Hard | The tube doubles back and twists a full turn round itself a few metres apart: rivals flash past on the other side of the wall |
+| Rift Forks | Medium | Rock spines split the tube three times: a wide safe channel, or a tight one with a big boost pad and mines, past a freighter that blows on the final lap |
+| Helix Braid | Hard | The tube doubles back and twists a full turn round itself a few metres apart: rivals flash past on the other side of the wall, and a final-lap salute at the station |
 | Daily run | Varies | A new wormhole every day (UTC), generated from the date: the same course for everyone |
 
 | Arena | Character |
@@ -156,6 +160,7 @@ vendor/three/         Three.js r187 (MIT) + bloom post-processing addons
 - **The wormhole** is a tube round the course spline whose radius varies along the lap (pinches narrow it through stations and tight bends). Each physics step finds the ship's place on the line by hill-climbing from the last one, capped at how far the ship could have flown, pushes it back inside the wall, and counts progress as distance along the line, so laps, positions and gates need no checkpoints. The cap is what lets Helix Braid pass within metres of itself: courses declare their intentional close passes (`crossings`) and split channels (`splits`), and the course check still fails accidental ones.
 - **The daily run** is generated from the date with a seeded RNG (no `Math.sin`, so every browser gets identical control points), checked with the same rules as the built-in courses, and re-seeded until it passes.
 - **Adaptive music.** The race track is a step sequencer of nine layers on their own gains. Intensity (speed, boost, supersonic, rival gap) fades layers and opens a filter; last lap, leading and finish change the arrangement on bar lines, supersonic on beats.
+- **Set-pieces** are cosmetic and local too: each client times its own off the ship it is watching (js/flight/setpieces.js for the timing, js/space/setpieceView.js for the look), and they only play with props outside the tube wall, so physics and multiplayer never see them.
 - **Ghosts and replays** are cosmetic and local: ghosts are stored compactly (about 12 KB per minute, 320 KB budget), and replays read a 7-second rolling buffer of every ship, so the shared simulation is never paused or slowed in multiplayer.
 - **Medal times** come from the course itself (length, obstacle density and bend load), calibrated against AI runs, so they work for generated courses too.
 - **One seeded world.** Every rock, pod and mine is placed from the course or arena id with a seeded RNG and indexed in a spatial grid used for collisions, laser raycasts and AI look-ahead.
@@ -173,12 +178,15 @@ node tools/check-courses.mjs 200     #   … or more daily dates
 node tools/flight-sim.mjs normal 2   # headless race with weapons: every preset, every course, AI must finish
 node tools/flight-sim.mjs normal 1 daily   # just today's daily run
 node tools/replay-sim.mjs            # ghost record/pack/delta, replay buffer and highlight bounds
+node tools/setpiece-sim.mjs          # set-pieces: course data, final-lap timing, AI runs on each course that has one
+node tools/wreck-sim.mjs [seeds] [laps] [hazards]   # wrecks per lap by cause, player vs field (--check: budget)
 node tools/career-sim.mjs            # medal targets on every course incl. generated ones, XP, unlocks, saves
 node tools/assist-sim.mjs            # hands-off, flailing and backwards pilots must still finish a lap
 node tools/battle-sim.mjs normal 180 # headless battle: bots in every arena, kills/deaths/crash stats
 node tools/player-sim.mjs            # rough-human pilots with and without assists: hit rate, kills, finishes
 node tools/hazard-sim.mjs            # hazards: drones fight, plasmoids are identical on every client
 node tools/test-net.mjs              # multiplayer: both transports, relay server, error paths
+node tools/bench-sim.mjs             # benchmark stats, dynamic resolution controller, GPU timer
 npm test                             # all of the above together
 ```
 
@@ -206,8 +214,21 @@ URL parameters for testing:
 - `?quick=battle&arena=glacier` starts a solo battle (`driftyard`, `glacier`).
 - `?autopilot=1` hands your craft to an AI pilot.
 - `?timescale=4` fast-forwards the simulation.
+- `?bench=1` runs the benchmark straight away.
 
-Settings → **Show frame rate** displays the frame rate. If a machine struggles, set **Quality** to Low (it turns off bloom, lowers resolution and reduces particles). **Speed effects** (Full, Reduced, Off) turns down speed streaks, radial blur, camera shake and FOV kick; Reduce motion caps it at Reduced. **Controller rumble** turns gamepad vibration on or off.
+### Benchmark and dynamic resolution
+
+Settings → **Run benchmark** (or `?bench=1`) flies a 40-second autopiloted race on Shatterfield with a fixed field of seven AI, at your quality preset and full resolution, timed from the start lights. The report gives average and 1% low frame rate, the 99th percentile and worst frame, hitches, CPU time (update and render) and GPU time per frame, draw calls and triangles. **Copy results** puts it on the clipboard, and it's printed to the console too. Frame rate can't go above the screen's refresh rate, so GPU time is the measure of headroom: under 16.7 ms holds 60 fps. GPU time comes from `EXT_disjoint_timer_query_webgl2`, which some browsers (Firefox by default) don't offer.
+
+While a course loads, the game warms everything up so nothing stalls mid-race: it compiles every shader in the scene (effect pools that start hidden included) for the post-processing buffer it will really draw into, draws the whole scene once with culling off so every mesh and texture is already on the GPU, and runs the post passes once with the speed effect on so the first boost doesn't compile it. The console logs `Prewarm: N shaders in M ms`. The benchmark report then lists anything still compiled or uploaded mid-run, and every hitch with what was new on the GPU that frame and the race events just before it (for example `Hitch at 12.3 s: 84 ms · 2 new shaders · after explosion, debris`), so a remaining stall points to its cause.
+
+Settings → **Dynamic resolution** (on by default) trims the render resolution in 10% steps, down to 65% of the preset, when the frame rate sits under about 50 fps, and brings it back in 5% steps when there's room. With a GPU timer it steps up only when the GPU is under 60% of the 60 fps budget; without one it probes a step up and backs off for longer each time a probe fails.
+
+Settings → **Quality** → **Ultra** is for fast graphics cards. It builds the High scene with a little more in it (more sparks, debris and space dust), draws it at 1.5× the resolution each way and lets the browser scale it down (supersampling), and smooths edges with SMAA in place of FXAA, so thin lines, gate numbers and distant ships stay crisp. The supersampled image is capped at about 10.5 million pixels, so a 4K screen gets less than 1.5×. Dynamic resolution still trims it in heavy moments. Run the benchmark after switching: GPU time under about 12 ms leaves room.
+
+Motion stays even on any refresh rate. The race simulates at a fixed 120 steps a second, which divides 60 Hz evenly but not 75, 90, 144, 165 or 240 Hz, where some frames would get one step and some none and ships would move in uneven jumps. Each frame draws every ship carried forward by the part of a step left over since its last one, then puts the simulation's own pose back, so physics and multiplayer see exactly what they did before. `tools/smooth-sim.mjs` measures it: at 144 Hz the frame-to-frame movement went from 45% uneven to under 0.01%, and at 60 Hz nothing changes.
+
+Settings → **Show frame rate** displays the frame rate, frame time, CPU and GPU time, draw calls and, when it's trimmed, the render resolution. If a machine struggles, set **Quality** to Low (it turns off bloom, lowers resolution and reduces particles). **Speed effects** (Full, Reduced, Off) turns down speed streaks, radial blur, camera shake and FOV kick; Reduce motion caps it at Reduced. **Controller rumble** turns gamepad vibration on or off.
 
 ## Versions
 

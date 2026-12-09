@@ -16,6 +16,8 @@
 //   fire, missile.
 // Mouse (race mode only): cursor offset from screen centre is the aim, LMB fire, RMB
 //   missile. Optional pointer lock turns the mouse into a virtual stick.
+// Touch (racing on phones, js/ui/touch.js): a thumb stick aims, buttons for boost, drift,
+//   fire, missile and dodge; throttle is automatic. Fed in through attachTouch().
 // Gamepad: left stick aim, right stick X roll, RT throttle, LT brake, A boost, RB fire,
 //   LB/X missile, Y reset, Start pause, Back camera, B back; d-pad / stick nav edges.
 //
@@ -117,6 +119,9 @@ const INTERACTIVE =
   '[role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="radio"], [data-ui-control]';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+// Pointer events watched (capture phase) to tell a finger from a mouse.
+const TOUCH_POINTER_EVENTS = ['pointerdown', 'pointermove', 'pointerup'];
+
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 /** True when the event comes from a text-entry element (don't steal typing). */
@@ -154,6 +159,8 @@ function unit(x, y) {
 
 export class Input {
   constructor(target = window) {
+    this._touch = null;   // TouchControls.state, when this is a touch device
+    this._lastTouch = -1e9; // ms of the last touch, to ignore the mouse events a browser fakes after it
     this.target = target;
     this._held = new Set(); // codes currently down (game keys only)
     this._tapped = new Set(); // codes pressed since last poll (so quick taps count)
@@ -197,6 +204,7 @@ export class Input {
     this._onVisibility = this._onVisibility.bind(this);
     this._onPointerDown = this._onPointerDown.bind(this);
     this._onPointerUp = this._onPointerUp.bind(this);
+    this._onTouchPointer = this._onTouchPointer.bind(this);
     this._onMouseMove = this._onMouseMove.bind(this);
     this._onMouseDown = this._onMouseDown.bind(this);
     this._onMouseUp = this._onMouseUp.bind(this);
@@ -213,6 +221,8 @@ export class Input {
       target.addEventListener('keyup', this._onKeyUp);
       target.addEventListener('pointerdown', this._onPointerDown);
       target.addEventListener('pointerup', this._onPointerUp);
+      // Capture phase, so on-screen buttons that stop propagation still count as touches.
+      for (const t of TOUCH_POINTER_EVENTS) target.addEventListener(t, this._onTouchPointer, true);
       target.addEventListener('mousemove', this._onMouseMove);
       target.addEventListener('mousedown', this._onMouseDown);
       target.addEventListener('mouseup', this._onMouseUp);
@@ -238,6 +248,7 @@ export class Input {
       t.removeEventListener('keyup', this._onKeyUp);
       t.removeEventListener('pointerdown', this._onPointerDown);
       t.removeEventListener('pointerup', this._onPointerUp);
+      for (const ty of TOUCH_POINTER_EVENTS) t.removeEventListener(ty, this._onTouchPointer, true);
       t.removeEventListener('mousemove', this._onMouseMove);
       t.removeEventListener('mousedown', this._onMouseDown);
       t.removeEventListener('mouseup', this._onMouseUp);
@@ -259,7 +270,20 @@ export class Input {
   // -------------------------------------------------------------------------
   // Public API
 
-  /** 'keyboard' | 'mouse' | 'gamepad': the device that most recently produced input. */
+  /** Touch controls register their live state here; poll() merges it like another pad. */
+  attachTouch(state) { this._touch = state; }
+
+  /** A touch just happened: the mouse events browsers synthesise after it are ignored. */
+  noteTouch() { this._lastTouch = nowMs(); this._setDevice('touch'); }
+
+  /** One-frame action from an on-screen control (pause, camera, dodge, fire, missile). */
+  pushEdge(action) { this._edges.add(action); }
+
+  _fakeMouse(e) {
+    return (e && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) || nowMs() - this._lastTouch < 1200;
+  }
+
+  /** 'keyboard' | 'mouse' | 'gamepad' | 'touch': the device that most recently produced input. */
   get activeDevice() {
     return this._device;
   }
@@ -509,11 +533,26 @@ export class Input {
 
     if (padActive) this._setDevice('gamepad');
 
+    // --- Touch controls (merged like a pad; they own the aim while they're the device in use).
+    const tc = this._touch;
+    let touchAim = null;
+    if (tc && tc.active) {
+      if (tc.throttle > throttle) throttle = tc.throttle;
+      if (tc.brake > brake) brake = tc.brake;
+      if (tc.boost) boost = true;
+      if (tc.fire) fire = true;
+      if (tc.missile) missile = true;
+      if (this._device === 'touch') touchAim = { x: tc.aimX, y: tc.aimY };
+    }
+
     // --- Aim source. Gamepad owns the aim once used (until the mouse moves again);
     // arrow keys override the mouse while they're in use; otherwise the mouse aims.
     let aim;
     let src;
-    if (this._device === 'gamepad') {
+    if (touchAim && !kbAiming && padAimMag === 0) {
+      aim = touchAim;
+      src = 'touch';
+    } else if (this._device === 'gamepad') {
       if (kbAiming && Math.hypot(this._kbAimX, this._kbAimY) > padAimMag) {
         aim = { x: this._kbAimX, y: this._kbAimY };
         src = 'keyboard';
@@ -632,6 +671,7 @@ export class Input {
   /** Mouse aim for the game: { x, y, ok }. Zero (ok=false) outside race mode. */
   _mouseAim() {
     if (!this._raceMode) return { x: 0, y: 0, ok: false };
+    if (this._device === 'touch') return { x: 0, y: 0, ok: false }; // fingers never aim by cursor
     if (this.pointerLocked) return { x: this._vx, y: this._vy, ok: true };
     if (!this._mouseKnown) return { x: 0, y: 0, ok: false };
     const a = this._rawMouseAim();
@@ -777,6 +817,7 @@ export class Input {
   }
 
   _onMouseMove(e) {
+    if (this._fakeMouse(e)) return;
     let dist = 0;
     if (this.pointerLocked) {
       const mx = Number(e.movementX) || 0;
@@ -812,6 +853,7 @@ export class Input {
   }
 
   _onMouseDown(e) {
+    if (this._fakeMouse(e)) return;
     if (typeof e.clientX === 'number' && !this.pointerLocked) {
       this._mx = e.clientX;
       this._my = e.clientY;
@@ -864,6 +906,20 @@ export class Input {
     // wait for pointerup in that case so unlock callbacks actually work.
     if (e && e.pointerType && e.pointerType !== 'mouse') return;
     this._fireAny();
+  }
+
+  /**
+   * Any finger on the screen: remember when, so the mouse events browsers fake after a tap
+   * are ignored, and forget any cursor position, so a tap can never leave the mouse "aiming"
+   * off-centre (that is what spun the ship in circles on phones).
+   */
+  _onTouchPointer(e) {
+    if (!e || e.pointerType !== 'touch') return;
+    this._lastTouch = nowMs();
+    this._mouseKnown = false;
+    this._mouseHeld.fire = false;
+    this._mouseHeld.missile = false;
+    if (e.type === 'pointerdown') this._setDevice('touch');
   }
 
   _onPointerUp(e) {

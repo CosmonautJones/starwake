@@ -13,6 +13,7 @@ import { mulberry32 } from '../core/util.js';
 import { HangarScreen } from './hangar.js';
 import { rankPill, courseMedal, targetsPanel, resultsPanel } from './careerView.js';
 import { versionLabel, builtLabel } from '../version.js';
+import { isTouchDevice } from './touch.js';
 
 const html = (s) => {
   const t = document.createElement('template');
@@ -191,7 +192,7 @@ export class Screens {
           <span class="chip" style="--c:${d.colors.glow}">${escapeHtml(d.name)}</span>
           <span>flown by ${escapeHtml(app.settings.playerName)}</span>
           ${storage.persistent ? '' : '<span class="warn">Saving is unavailable in this browser mode — designs last until you close the tab.</span>'}
-          ${matchMedia('(hover: none) and (pointer: coarse)').matches ? '<span class="warn">Starwake is played with a keyboard or a game controller. Connect one to race.</span>' : ''}
+          ${isTouchDevice() ? '<span class="warn">Touch controls: wormhole races play with your thumbs, sideways. Battle needs a controller for now.</span>' : ''}
           <span class="version" title="Built ${builtLabel()}">${versionLabel()}</span>
         </footer>
       </section>`);
@@ -257,7 +258,9 @@ export class Screens {
             ${opts}
             ${battle ? '' : '<div class="medal-targets" data-k="medals"></div>'}
             <p class="note" data-k="note"></p>
-            <button class="primary big" data-act="start">${battle ? 'Start battle' : 'Start race'}</button>
+            ${battle && isTouchDevice() && !app.input.gamepadConnected
+              ? '<p class="note warn-note">Battle needs a keyboard and mouse or a game controller for now. Connect a controller to play it here, or try a wormhole race with touch.</p><button class="primary big" data-act="start" disabled>Start battle</button>'
+              : `<button class="primary big" data-act="start">${battle ? 'Start battle' : 'Start race'}</button>`}
           </div>
         </div>
       </section>`);
@@ -313,14 +316,17 @@ export class Screens {
             ${slider('masterVol', 'Master', s.masterVol)}
             ${slider('sfxVol', 'Effects', s.sfxVol)}
             ${slider('musicVol', 'Music', s.musicVol)}
+            <div class="field"><span>Effects style</span><div class="seg" data-k="sfxStyle">${[['studio', 'Studio'], ['synth', 'Synth']].map(([v, l]) => `<button data-v="${v}" class="${(s.sfxStyle || 'studio') === v ? 'is-on' : ''}">${l}</button>`).join('')}</div><small class="field-note">Studio plays recorded effects for lasers, hits, explosions, boosts and impacts. Synth plays the original synthesized ones.</small></div>
           </div>
           <div class="panel">
             <h3>Graphics</h3>
-            <div class="field"><span>Quality</span><div class="seg" data-k="quality">${['low', 'medium', 'high'].map((q) => `<button data-v="${q}" class="${s.quality === q ? 'is-on' : ''}">${q[0].toUpperCase() + q.slice(1)}</button>`).join('')}</div></div>
+            <div class="field"><span>Quality</span><div class="seg" data-k="quality">${['low', 'medium', 'high', 'ultra'].map((q) => `<button data-v="${q}" class="${s.quality === q ? 'is-on' : ''}">${q[0].toUpperCase() + q.slice(1)}</button>`).join('')}</div><small class="field-note">Ultra draws High at 1.5× resolution with sharper edge smoothing, for fast graphics cards. Run the benchmark to check: GPU time under about 12 ms leaves room.</small></div>
             <label class="field"><span>Field of view <output data-o="fov">${s.fov}°</output></span><input type="range" min="60" max="90" step="1" data-k="fov" value="${s.fov}"></label>
             <label class="check"><input type="checkbox" data-k="reduceMotion" ${s.reduceMotion ? 'checked' : ''}><span>Reduce motion <small>Calmer camera, no speed streaks or shake</small></span></label>
             <div class="field"><span>Speed effects</span><div class="seg" data-k="speedEffects">${[['full', 'Full'], ['reduced', 'Reduced'], ['off', 'Off']].map(([v, l]) => `<button data-v="${v}" class="${(s.speedEffects || 'full') === v ? 'is-on' : ''}">${l}</button>`).join('')}</div><small class="field-note">Speed streaks, radial blur, camera shake and FOV kick. Reduce motion caps this at Reduced.</small></div>
-            <label class="check"><input type="checkbox" data-k="showFps" ${s.showFps ? 'checked' : ''}><span>Show frame rate</span></label>
+            <label class="check"><input type="checkbox" data-k="dynamicRes" ${s.dynamicRes !== false ? 'checked' : ''}><span>Dynamic resolution <small>Lowers the resolution a little in heavy moments to hold 60 fps, and brings it back when there's room</small></span></label>
+            <label class="check"><input type="checkbox" data-k="showFps" ${s.showFps ? 'checked' : ''}><span>Show frame rate <small>With frame, CPU and GPU times</small></span></label>
+            <div class="field bench-field"><button data-act="bench">Run benchmark</button><small class="field-note">A 40-second autopiloted race on Shatterfield that measures how smoothly Starwake runs on this computer.</small></div>
             <h3>Assists</h3>
             ${assistSeg('aimAssist', 'Aim assist', s.aimAssist ?? 1, 'Lasers snap onto rivals near the reticle, and missiles lock on automatically.')}
             ${assistSeg('flightAssist', 'Flight assist', s.flightAssist ?? 0.7, 'Steers you round rocks and mines, keeps your wings level, and eases you onto your target in a dogfight.')}
@@ -378,6 +384,7 @@ export class Screens {
         $$('button', segBtn.parentElement).forEach((b) => b.classList.toggle('is-on', b === segBtn));
       }
       if (e.target.closest('[data-act=back]')) back();
+      if (e.target.closest('[data-act=bench]')) app.startBenchmark();
     });
     const back = () => {
       const name = $('[data-k=playerName]', el).value.trim().slice(0, 16) || 'Pilot';
@@ -466,11 +473,13 @@ export class Screens {
           ${teamLine ? `<p class="team-line">${teamLine}</p>` : ''}
           ${badges.length ? `<p class="badges">${badges.map((b) => `<span>${b}</span>`).join('')}</p>` : ''}
           ${resultsPanel(career)}
-          <table class="standings">
-            <thead><tr>${head}</tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-          <div class="row">
+          <div class="standings-wrap">
+            <table class="standings">
+              <thead><tr>${head}</tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+          <div class="row results-actions">
             ${mode === 'multi'
               ? (isHost ? '<button class="primary" data-act="lobby" autofocus>Back to lobby</button>' : '<p class="note waiting">Waiting for the host to return to the lobby…</p>') + '<button data-act="leave" data-sound="back">Leave</button>'
               : `<button class="primary" data-act="again" autofocus>${battle ? 'Fight again' : 'Race again'}</button><button data-act="hangar">Hangar</button><button data-act="menu" data-sound="back">Main menu</button>`}
@@ -488,6 +497,47 @@ export class Screens {
       if (act === 'leave') { this.leaveNet(); app.backToAttract().then(() => this.show('lobbyEntry')); }
     });
     return { el, onBack: mode === 'multi' ? null : () => app.backToAttract().then(() => this.show('title')) };
+  }
+
+  // ================================================================ benchmark
+  benchmark({ report, info, text }) {
+    const app = this.app;
+    const f = (v, d = 1) => (v == null ? 'n/a' : v.toFixed(d));
+    const r = report;
+    const rows = r ? [
+      ['Average frame rate', `${Math.round(r.avgFps)} fps`],
+      ['1% low', `${Math.round(r.low1Fps)} fps`],
+      ['99th percentile frame', `${f(r.p99Ms)} ms`],
+      ['Worst frame', `${f(r.worstMs)} ms`],
+      ['Hitches', String(r.hitches)],
+      ['CPU per frame', `${f(r.updateMs + r.renderMs, 2)} ms <small>(update ${f(r.updateMs, 2)}, render ${f(r.renderMs, 2)})</small>`],
+      ['GPU per frame', r.gpuMs == null ? '<small>Not measurable in this browser</small>' : `${f(r.gpuMs, 2)} ms <small>(95th ${f(r.gpuP95Ms, 2)})</small>`],
+      ['Draw calls', String(r.calls)],
+      ['Triangles', r.tris >= 1e6 ? `${(r.tris / 1e6).toFixed(2)} million` : `${Math.round(r.tris / 1000)} thousand`],
+    ] : [];
+    const el = html(`
+      <section class="screen bench">
+        <div class="panel bench-card">
+          <p class="results-track">${escapeHtml(info.course)} · ${escapeHtml(info.quality)} quality · ${escapeHtml(info.size)}</p>
+          <h2>Benchmark</h2>
+          ${r ? `<table class="bench-table"><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No frames were recorded.</p>'}
+          <p class="note">The frame rate can't go above your screen's refresh rate, so GPU time is the truer measure of headroom: under 16.7 ms holds 60 fps.${info.gpu ? ` Graphics: ${escapeHtml(info.gpu)}.` : ''}</p>
+          <p class="note version-note">${escapeHtml(info.version)}</p>
+          <div class="row results-actions">
+            <button class="primary" data-act="copy" autofocus>Copy results</button><button data-act="again">Run again</button><button data-act="menu" data-sound="back">Main menu</button>
+          </div>
+        </div>
+      </section>`);
+    el.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-act]'); const act = b?.dataset.act;
+      if (act === 'copy') {
+        try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
+        catch { app.toast('Copying was blocked. The results are in the browser console too.'); }
+      }
+      if (act === 'again') app.startBenchmark();
+      if (act === 'menu') this.show('title');
+    });
+    return { el, onBack: () => this.show('title') };
   }
 
   // ================================================================ multiplayer

@@ -8,11 +8,14 @@ import { createSpeedPass } from './space/speedfx.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { presetPixelRatio } from './core/quality.js';
 
 import { storage } from './core/storage.js';
 import { VERSION, BUILT, versionLabel } from './version.js';
 import { loadCareer, recordRun, RunTracker } from './core/career.js';
 import { AudioEngine } from './core/audio.js';
+import { SampleBank } from './core/samples.js';
 import { Input } from './core/input.js';
 import { RaceFeel } from './core/feel.js';
 import { mulberry32, randomId, $ } from './core/util.js';
@@ -23,11 +26,17 @@ import { FlightRace } from './flight/flightRace.js';
 import { HangarStage } from './world/hangarStage.js';
 import { Hud } from './ui/hud.js';
 import { Screens } from './ui/screens.js';
+import { TouchControls, isTouchDevice } from './ui/touch.js';
 import { parseInvite } from './net/online.js';
+import { Bench, DynamicResolution, GpuTimer, gpuName, reportText } from './core/bench.js';
 
 const SKIP_PAD = ['confirm', 'back', 'pause', 'fire', 'missile', 'reset', 'camera', 'dodge'];
 const AI_NAMES = ['Vex', 'Nova', 'Kestrel', 'Rook', 'Aurora', 'Juno', 'Talon', 'Mira', 'Orrin', 'Pike', 'Sable', 'Quill'];
 const params = new URLSearchParams(location.search);
+// The benchmark: a fixed field on the heaviest course, autopiloted, timed from the start lights.
+const BENCH = { track: 'shatter', ai: 7, laps: 3, seed: 20261208, seconds: 40 };
+// Too frequent to help name a hitch's cause.
+const NOISY_EVENTS = new Set(['laser', 'hitConfirm', 'passBy', 'alienFire', 'scrape', 'locking']);
 
 class App {
   constructor() {
@@ -45,8 +54,13 @@ class App {
 
     this._initRenderer();
     this.audio = new AudioEngine();
+    // Recorded effects: download now, decode when the audio unlocks, long before the first race.
+    this.sfxBank = new SampleBank();
+    this.sfxBank.fetchAll();
+    this.audio.useSamples(this.sfxBank);
     this.input = new Input(window);
     this.input.setOptions({ sensitivity: this.settings.mouseSens, invertY: this.settings.invertY, rumble: this.settings.rumble !== false });
+    this.touch = new TouchControls(this); // phones: thumb stick + buttons (does nothing elsewhere)
     this.feel = new RaceFeel(this); // adaptive race music + rumble cues
     this.input.onAnyInput(() => { this.audio.unlock(); this.audio.music(this.race && this.race.mode !== 'attract' ? 'race' : 'menu'); });
     this.applyAudioSettings();
@@ -74,7 +88,6 @@ class App {
 
     this.resize();
     this.last = performance.now();
-    this.fpsAcc = 0; this.fpsFrames = 0;
     requestAnimationFrame((t) => this.frame(t));
 
     // Debug/testing hooks.
@@ -85,7 +98,8 @@ class App {
     const invite = parseInvite(location.search);
     this.ensureAttract().then(() => {
       $('#boot').classList.add('done');
-      if (quick === 'race') this.startSoloRace({ trackId: params.get('track') || this.settings.trackId });
+      if (params.get('bench') === '1') this.startBenchmark();
+      else if (quick === 'race') this.startSoloRace({ trackId: params.get('track') || this.settings.trackId });
       else if (quick === 'battle') this.startSoloBattle({ arenaId: params.get('arena') || this.settings.arenaId });
       else if (invite) {
         // ?join=CODE invite link: go straight to joining. Drop it from the address bar so a
@@ -103,6 +117,13 @@ class App {
     const gl = this.canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL 2 is not available in this browser.');
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, context: gl, antialias: true });
+    // Count draw calls and triangles over the whole frame (every post pass), not just the last pass.
+    this.renderer.info.autoReset = false;
+    this.gpuTimer = new GpuTimer(gl);
+    this.gpuName = gpuName(gl);
+    this.dynRes = new DynamicResolution({ targetFps: 60 });
+    this.renderScale = 1; // dynamic resolution's share of the pixel ratio
+    this.bench = null;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -111,12 +132,13 @@ class App {
 
   /** Device pixel ratio for the current quality, capped so high-DPI screens don't melt. */
   _pixelRatio() {
-    const q = this.settings.quality;
-    return Math.min(window.devicePixelRatio || 1, q === 'high' ? 1.75 : q === 'medium' ? 1.25 : 1);
+    const base = presetPixelRatio(this.settings.quality, { dpr: window.devicePixelRatio || 1, width: window.innerWidth, height: window.innerHeight });
+    return Math.round(base * (this.renderScale ?? 1) * 100) / 100;
   }
 
   applyQuality() {
     const q = this.settings.quality;
+    this.renderScale = 1; this.dynRes?.reset(); // a new preset starts from full resolution
     document.documentElement.dataset.quality = q; // CSS drops backdrop blur on Low
     this.renderer.setPixelRatio(this._pixelRatio());
     if (this.composer) {
@@ -132,7 +154,7 @@ class App {
       // instead, after tone mapping, where it works best.
       this.composer = new EffectComposer(this.renderer);
       this.renderPass = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera());
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), q === 'high' ? 0.7 : 0.6, 0.5, 0.82);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), q === 'high' || q === 'ultra' ? 0.7 : 0.6, 0.5, 0.82);
       this.baseBloom = this.bloom.strength;
       this.composer.addPass(this.renderPass);
       // Speed pass (radial blur + edge aberration), driven by the race's SpeedFX; off when idle.
@@ -141,7 +163,9 @@ class App {
       this.composer.addPass(this.speedPass);
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
-      this.composer.addPass(new FXAAPass());
+      // Ultra smooths edges with SMAA (sharper than FXAA, which slightly blurs text-like detail
+      // such as gate numbers and the tunnel grid). It runs on the supersampled image.
+      this.composer.addPass(q === 'ultra' ? new SMAAPass() : new FXAAPass());
     }
     this.resize();
   }
@@ -149,6 +173,9 @@ class App {
   applyAudioSettings() {
     const s = this.settings;
     this.audio.setVolumes({ master: s.masterVol, sfx: s.sfxVol, music: s.musicVol });
+    // ?sfx=synth (or studio) overrides the setting, for quick A/B listening.
+    const forced = params.get('sfx');
+    this.audio.setSfxStyle(forced === 'synth' || forced === 'studio' ? forced : s.sfxStyle || 'studio');
   }
 
   saveSettings(patch) {
@@ -157,6 +184,7 @@ class App {
     storage.saveSettings(this.settings);
     this.applyAudioSettings();
     if (patch.quality && patch.quality !== prevQuality) this.applyQuality();
+    if (patch.dynamicRes === false && this.renderScale !== 1) { this.renderScale = 1; this.dynRes.reset(); this.resize(); }
     if ('mouseSens' in patch || 'invertY' in patch || 'rumble' in patch) this.input.setOptions({ sensitivity: this.settings.mouseSens, invertY: this.settings.invertY, rumble: this.settings.rumble !== false });
     this.fpsEl.hidden = !this.settings.showFps;
     if (this.race) Object.assign(this.race.settings, this.settings);
@@ -181,11 +209,64 @@ class App {
     const roster = Array.from({ length: 6 }, (_, i) => ({ id: 'demo' + i, name: AI_NAMES[i], kind: 'ai', design: randomDesign(rng, AI_NAMES[i]) }));
     this.attract = new FlightRace({
       renderer: this.renderer, trackId: track.id, laps: 999, roster, mode: 'attract', seed: 3,
-      settings: { ...this.settings, difficulty: 'hard', quality: this.settings.quality === 'high' ? 'medium' : this.settings.quality },
+      settings: { ...this.settings, difficulty: 'hard', quality: this.settings.quality === 'high' || this.settings.quality === 'ultra' ? 'medium' : this.settings.quality },
     });
     // Let the pack spread out before anyone sees it.
     this.attract.warmup(6);
+    await this.prewarmStage(this.attract);
     this.setStage(this.attract);
+  }
+
+  /**
+   * Gets a stage ready to draw without stalls, while the loading screen is up:
+   * - compiles every shader in the scene, hidden effect pools included, against the composer's
+   *   buffer (programs differ between drawing to a buffer and to the screen, so compiling
+   *   for the wrong one leaves the real ones to compile mid-race),
+   * - draws the whole scene once with culling off and everything shown, so every mesh and
+   *   texture is on the GPU before the start,
+   * - runs the post passes once with the speed pass on, so the first boost doesn't compile it.
+   * Returns a short summary for the benchmark report.
+   */
+  async prewarmStage(stage) {
+    const r = this.renderer;
+    const t0 = performance.now();
+    const before = r.info.programs?.length ?? 0;
+    const prevTarget = r.getRenderTarget();
+    const target = this.composer ? this.composer.readBuffer : null;
+    const w = window.innerWidth, h = window.innerHeight;
+    stage.resize?.(w, h);
+    const shown = [], culled = [];
+    try {
+      r.setRenderTarget(target);
+      stage.debris?.prewarm?.(r, stage.camera);
+      await r.compileAsync(stage.scene, stage.camera);
+      stage.scene.traverse((o) => {
+        if (!o.visible && !(o.geometry && !o.geometry.attributes.position)) { shown.push(o); o.visible = true; }
+        if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+      });
+      r.setRenderTarget(target);
+      r.render(stage.scene, stage.camera);
+    } catch (err) {
+      console.warn('Prewarm skipped:', err);
+    } finally {
+      for (const o of shown) o.visible = false;
+      for (const o of culled) o.frustumCulled = true;
+      r.setRenderTarget(prevTarget);
+    }
+    if (this.composer) {
+      const sp = this.speedPass, was = sp?.enabled;
+      try {
+        if (sp) sp.enabled = true;
+        this.renderPass.scene = stage.scene; this.renderPass.camera = stage.camera;
+        this.composer.render();
+      } catch (err) { console.warn('Prewarm of the post passes skipped:', err); }
+      finally { if (sp) sp.enabled = was; }
+    }
+    const compiled = (r.info.programs?.length ?? 0) - before;
+    const ms = performance.now() - t0;
+    const note = `${compiled} shaders in ${Math.round(ms)} ms`;
+    console.info(`Prewarm: ${note}`);
+    return note;
   }
 
   setStage(stage) {
@@ -213,14 +294,75 @@ class App {
     const trackId = resolveCourseId(opts.trackId || s.trackId); // 'daily' -> today's daily id
     const aiCount = opts.aiCount ?? s.aiCount;
     const laps = opts.laps ?? s.laps;
-    const seed = (Math.random() * 1e9) | 0;
+    const seed = opts.seed ?? ((Math.random() * 1e9) | 0);
     const rng = mulberry32(seed);
     const names = [...AI_NAMES].sort(() => rng() - 0.5);
     const roster = [];
     for (let i = 0; i < aiCount; i++) roster.push({ id: 'ai-' + i, name: names[i], kind: 'ai', design: randomDesign(rng, names[i]) });
     roster.push({ id: 'me', name: s.playerName || 'Pilot', kind: 'player', design: this.playerDesign() });
     this.lastSolo = { game: 'race', trackId, aiCount, laps };
-    await this.launchRace({ game: 'race', trackId, laps, roster, mode: 'solo', seed });
+    await this.launchRace({ game: 'race', trackId, laps, roster, mode: 'solo', seed, bench: !!opts.bench, settingsPatch: opts.settingsPatch });
+  }
+
+  // ------------------------------------------------------------ benchmark
+  /** Autopiloted lap of Shatterfield with a fixed field; reports frame times at the end. */
+  async startBenchmark() {
+    if (this.bench) return;
+    const prevAuto = this.autopilot;
+    const prevSolo = this.lastSolo;
+    this.autopilot = true;
+    this._benchPending = true; // dynamic resolution holds still while the course loads
+    // Measure at the preset's full resolution so runs compare across builds.
+    this.renderScale = 1; this.dynRes.reset(); this.resize();
+    try {
+      await this.startSoloRace({
+        trackId: BENCH.track, aiCount: BENCH.ai, laps: BENCH.laps, seed: BENCH.seed, bench: true,
+        settingsPatch: { difficulty: 'normal', hazards: 0.6, cameraMode: 'chase' },
+      });
+    } finally {
+      this.autopilot = prevAuto;
+      this.lastSolo = prevSolo;
+    }
+    if (!this.race) { this._benchPending = false; return; }
+    const c = this.renderer.domElement;
+    this.bench = new Bench({
+      seconds: BENCH.seconds,
+      info: {
+        version: versionLabel(), course: this.race.def.name, quality: this.settings.quality[0].toUpperCase() + this.settings.quality.slice(1),
+        size: `${c.width}×${c.height}`, gpu: this.gpuName, gpuTimer: this.gpuTimer.available, prewarm: this._prewarm,
+      },
+    });
+    this.hud?.hint('Benchmark: the autopilot is flying. Press Esc to stop.');
+    this._benchEl = document.createElement('div');
+    this._benchEl.className = 'bench-bar';
+    this._benchEl.innerHTML = '<span>Benchmark</span><i><b></b></i>';
+    document.body.appendChild(this._benchEl);
+    this._benchPending = false;
+  }
+
+  _benchProgress() {
+    const b = this.bench, el = this._benchEl;
+    if (!b || !el) return;
+    el.querySelector('b').style.width = `${(b.progress * 100).toFixed(1)}%`;
+    el.querySelector('span').textContent = b.running ? `Benchmark ${Math.floor(b.elapsed)} of ${b.seconds} s` : 'Benchmark: waiting for the start';
+  }
+
+  async finishBenchmark() {
+    const bench = this.bench;
+    this.bench = null;
+    this._benchEl?.remove(); this._benchEl = null;
+    const report = bench.report();
+    const text = reportText(report, bench.info);
+    console.info(text);
+    await this.backToAttract();
+    this.screens.show('benchmark', { report, info: bench.info, text });
+  }
+
+  cancelBenchmark() {
+    this.bench = null;
+    this._benchEl?.remove(); this._benchEl = null;
+    this.toast('Benchmark stopped');
+    this.backToAttract().then(() => this.screens.show('title'));
   }
 
   async startSoloBattle(opts = {}) {
@@ -260,7 +402,7 @@ class App {
     await this.launchRace({ game, teams: detail.teams && game === 'battle', hazards: detail.hazards, trackId: detail.trackId, laps: detail.laps, target: detail.target, timeLimit: detail.timeLimit, roster, mode: 'multi', seed: detail.seed, goAt: performance.now() + (detail.countdownMs || 6000) });
   }
 
-  async launchRace({ game = 'race', teams = false, hazards, trackId, laps, target, timeLimit, roster, mode, seed, goAt }) {
+  async launchRace({ game = 'race', teams = false, hazards, trackId, laps, target, timeLimit, roster, mode, seed, goAt, bench = false, settingsPatch = null }) {
     this.endRace();
     const battle = game === 'battle';
     this.screens.show('loading', { trackId, game });
@@ -270,8 +412,8 @@ class App {
       this.race = new FlightRace({
         renderer: this.renderer, game, teams, hazards, trackId: battle ? getArenaDef(trackId).id : getCourseDef(trackId).id, laps, target, timeLimit,
         roster, mode, seed, net: mode === 'multi' ? this.net : null,
-        settings: { ...this.settings }, autopilot: this.autopilot, goAt,
-        ghost: mode === 'solo' && !battle && this.settings.ghost ? storage.loadGhost(getCourseDef(trackId).id, laps) : null,
+        settings: { ...this.settings, ...settingsPatch }, autopilot: this.autopilot, goAt,
+        ghost: mode === 'solo' && !battle && !bench && this.settings.ghost ? storage.loadGhost(getCourseDef(trackId).id, laps) : null,
         onEvent: (e) => this.onRaceEvent(e),
       });
     } catch (err) {
@@ -279,9 +421,15 @@ class App {
       this.screens.show('error', { message: `Couldn't load the ${battle ? 'arena' : 'course'}: ${err.message}` });
       return;
     }
+    // Decode the recorded effects alongside the shader warm-up (capped, so a slow download never holds the start).
+    const [prewarm] = await Promise.all([this.prewarmStage(this.race), this.audio.samplesReady(1500)]);
+    this._prewarm = prewarm;
+    if (mode === 'multi' && !this.net) return; // dropped while warming up
     this.run = new RunTracker(); // career: laps, clean laps, demolitions for the results
     this.hud = new Hud(this.hudRoot, this.race);
-    this.hud.hint(this.input.activeDevice === 'gamepad'
+    this.hud.hint(isTouchDevice() && !battle && this.input.activeDevice !== 'gamepad'
+      ? 'Left thumb steers · hold Drift in a turn, let go for a kick · Boost on the right · tuck in behind a rival for a slipstream'
+      : this.input.activeDevice === 'gamepad'
       ? 'Left stick aim · RT thrust · RB fire · LB missile · A boost · Y reset'
       : battle
         ? `Mouse aims · W thrust · Left click fire · Right click missile · Space boost · ${this.race.teams ? `You're on Blue — first team to ${this.race.target} kills` : `First to ${this.race.target} kills`}`
@@ -289,6 +437,7 @@ class App {
     this.setStage(this.race);
     this.screens.show('race');
     this.input.setRaceMode(true);
+    this.touch.setRace(true, { battle });
     this.canvas.classList.add('in-race');
     this.paused = false;
     this.audio.music('race');
@@ -304,6 +453,7 @@ class App {
     this.hud = null;
     this.labelsRoot.innerHTML = '';
     this.input.setRaceMode(false);
+    this.touch.setRace(false);
     this.input.exitPointerLock();
     this.canvas.classList.remove('in-race');
     this.paused = false;
@@ -312,10 +462,12 @@ class App {
 
   pause(on) {
     if (!this.race || this.race.results) return;
+    if (on && this.bench) { this.cancelBenchmark(); return; }
     this.paused = on;
     this.race.paused = on;
     this.audio.duck(on);
     this.input.setRaceMode(!on);
+    this.touch.setRace(!on, { battle: this.race.battle });
     if (on) this.input.exitPointerLock();
     this.canvas.classList.toggle('in-race', !on);
     if (on) this.screens.overlay('pause');
@@ -327,9 +479,10 @@ class App {
     const a = this.audio;
     this.run?.event(e);
     this.feel.event(e);
+    if (this.bench && !NOISY_EVENTS.has(e.type)) this.bench.event(e.type);
     switch (e.type) {
       case 'countdown': a.play('countdown'); hud?.center(String(e.n), 'count'); break;
-      case 'go': a.play('go'); hud?.center('Go', 'go'); hud?.hint(''); break;
+      case 'go': this.bench?.begin(); a.play('go'); hud?.center('Go', 'go'); hud?.hint(''); break;
       case 'ring': a.play('ring', { streak: e.streak }); if (e.streak >= 3) hud?.flash(`Boost gate ×${e.streak}`, 900, 'good'); break;
       case 'scrape': a.play('wall', { intensity: 0.15 + e.intensity * 0.45 }); this.input.rumble(0.15 + e.intensity * 0.3, 90); break;
       case 'autoReset': hud?.flash('Back on track', 1300); break;
@@ -369,6 +522,12 @@ class App {
         a.play('missileWarn');
         hud?.flash(e.what === 'wave' ? 'Vesk swarm inbound' : 'Vesk ambush ahead', 1800, 'warn');
         break;
+      case 'setpiece':
+        // Course set-pieces (js/flight/setpieces.js): the freighter's reactor going critical.
+        // (The station salute's shells play as explosion events.)
+        if (e.phase === 'alarm') { a.play('missileWarn'); hud?.flash('Freighter reactor critical', 1800, 'warn'); }
+        else if (e.phase === 'blast') this.input.rumble(0.9 * (1 - (e.distance || 0) * 0.6), 420);
+        break;
       case 'destroyed': this.input.rumble(1, 500); break;
       case 'respawn': a.play('respawn'); break;
       case 'bump':
@@ -389,6 +548,7 @@ class App {
   }
 
   onResults(results, teams = null) {
+    if (this.bench) { this.finishBenchmark(); return; } // a benchmark never counts as a race
     const me = results.find((r) => r.id === this.race?.player?.id);
     const rank = me ? results.indexOf(me) + 1 : null;
     let records = { raceBest: false, lapBest: false };
@@ -447,6 +607,7 @@ class App {
     const rawDt = Math.min(0.05, frameSec);
     this.last = now;
     const dt = rawDt * this.timeScale;
+    this.touch.update();
     const input = this.input.poll();
 
     // Global UI navigation (gamepad) and back.
@@ -469,6 +630,9 @@ class App {
     if (replays?.playing && (this._skipReq || SKIP_PAD.some((a) => this.input.pressed(a)))) replays.skip();
     this._skipReq = false;
 
+    const tStart = performance.now();
+    let tMid = tStart, tEnd = tStart;
+    this.renderer.info.reset();
     try {
       const live = this.race && this.stage === this.race;
       const idle = { throttle: 0, brake: 0, boost: false, roll: 0, aimX: 0, aimY: 0, fire: false, missile: false };
@@ -489,19 +653,50 @@ class App {
       if (live && this.hud) this.hud.update(rawDt, this.race.hud());
       this.audio.setEngine(live && !this.race.results ? this.race.audioState() : { active: false, speedN: 0, throttle: 0, boost: false });
       this.feel.frame(rawDt);
+      tMid = performance.now();
+      this.gpuTimer.begin();
       this.render();
+      tEnd = performance.now();
     } catch (err) {
       console.error(err);
       if (!this._loopErrorShown) { this._loopErrorShown = true; this.toast(`Render error: ${err.message}`, 'error'); }
     }
+    this.gpuTimer.end(); // outside the try, so a thrown frame can't leave a query open
 
     this.input.endFrame();
+    this._measure(frameSec * 1000, tMid - tStart, tEnd - tMid);
+  }
 
-    this.fpsFrames++; this.fpsAcc += frameSec;
-    if (this.fpsAcc >= 0.5) {
-      if (this.settings.showFps) this.fpsEl.textContent = `${Math.round(this.fpsFrames / this.fpsAcc)} fps`;
-      this.fps = this.fpsFrames / this.fpsAcc;
-      this.fpsFrames = 0; this.fpsAcc = 0;
+  /** Per-frame timing: feeds the benchmark, dynamic resolution and the frame-rate readout. */
+  _measure(ms, update, render) {
+    const gpu = this.gpuTimer.poll();
+    const info = this.renderer.info.render;
+    const mem = this.renderer.info.memory;
+    const sample = {
+      ms, update, render, gpu, calls: info.calls, tris: info.triangles,
+      programs: this.renderer.info.programs?.length ?? 0, geometries: mem.geometries, textures: mem.textures,
+    };
+    if (this.bench) {
+      if (this.bench.frame(sample)) this.finishBenchmark();
+      else this._benchProgress();
+    } else if (this.settings.dynamicRes !== false && !this._benchPending && !document.hidden && this.stage) {
+      const scale = this.dynRes.update(ms, gpu);
+      if (scale != null) { this.renderScale = scale; this.resize(); }
+    }
+
+    const acc = this._fpsAcc || (this._fpsAcc = { t: 0, n: 0, cpu: 0, gpu: 0, gpuN: 0 });
+    acc.t += ms; acc.n++; acc.cpu += update + render;
+    if (gpu != null) { acc.gpu += gpu; acc.gpuN++; }
+    if (acc.t >= 500) {
+      this.fps = (acc.n * 1000) / acc.t;
+      if (this.settings.showFps) {
+        const parts = [`${Math.round(this.fps)} fps`, `${(acc.t / acc.n).toFixed(1)} ms`, `CPU ${(acc.cpu / acc.n).toFixed(1)} ms`];
+        if (acc.gpuN) parts.push(`GPU ${(acc.gpu / acc.gpuN).toFixed(1)} ms`);
+        parts.push(`${info.calls} draws`);
+        if (this.renderScale < 1) parts.push(`${Math.round(this.renderScale * 100)}% res`);
+        this.fpsEl.textContent = parts.join(' · ');
+      }
+      this._fpsAcc = null;
     }
   }
 

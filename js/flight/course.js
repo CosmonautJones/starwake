@@ -12,6 +12,11 @@ export class Course {
     const pts = def.points.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
     this.curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5);
     this.length = this.curve.getLength();
+    // pointAt / tangentAt are called every physics step by every ship, AI and hazard. The
+    // spline's own getPointAt maps arc length to the curve parameter by search each call,
+    // so instead read a table: a point and tangent every metre, interpolated. Off the true
+    // curve by centimetres at most.
+    this._buildTable();
     // Split lanes: stretches where the tube widens round a solid divider (see _initSplits).
     this.splits = [];
     this._initSplits();
@@ -88,18 +93,41 @@ export class Course {
     return out;
   }
 
-  pointAt(u, out = new THREE.Vector3()) { return this.curve.getPointAt(((u % 1) + 1) % 1, out); }
-  tangentAt(u, out = new THREE.Vector3()) { return this.curve.getTangentAt(((u % 1) + 1) % 1, out).normalize(); }
+  _buildTable() {
+    const n = Math.max(64, Math.ceil(this.length));
+    const P = new Float64Array(n * 3), T = new Float64Array(n * 3);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      this.curve.getPointAt(i / n, v); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z;
+      this.curve.getTangentAt(i / n, v).normalize(); T[i * 3] = v.x; T[i * 3 + 1] = v.y; T[i * 3 + 2] = v.z;
+    }
+    this._tn = n; this._tp = P; this._tt = T;
+  }
 
-  /** A stable frame along the line: T forward, R right, U up (world-up biased). */
-  frameAt(u) {
-    const pos = this.pointAt(u);
-    const T = this.tangentAt(u);
-    const R = new THREE.Vector3().crossVectors(T, UP);
+  /** Linear read of a table row at lap fraction u. */
+  _lerp(tab, u, out) {
+    const n = this._tn;
+    const f = ((((u % 1) + 1) % 1) * n);
+    const i = Math.min(n - 1, Math.floor(f)), k = f - i, j = ((i + 1) % n) * 3, a = i * 3;
+    return out.set(tab[a] + (tab[j] - tab[a]) * k, tab[a + 1] + (tab[j + 1] - tab[a + 1]) * k, tab[a + 2] + (tab[j + 2] - tab[a + 2]) * k);
+  }
+
+  pointAt(u, out = new THREE.Vector3()) { return this._lerp(this._tp, u, out); }
+  tangentAt(u, out = new THREE.Vector3()) { return this._lerp(this._tt, u, out).normalize(); }
+
+  /**
+   * A stable frame along the line: T forward, R right, U up (world-up biased).
+   * Pass `out` (an object holding pos, T, R, U vectors) to reuse it in a hot loop.
+   */
+  frameAt(u, out = null) {
+    const f = out || { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() };
+    this.pointAt(u, f.pos);
+    const T = this.tangentAt(u, f.T);
+    const R = f.R.crossVectors(T, UP);
     if (R.lengthSq() < 1e-6) R.set(1, 0, 0);
     R.normalize();
-    const U = new THREE.Vector3().crossVectors(R, T).normalize();
-    return { pos, T, R, U };
+    f.U.crossVectors(R, T).normalize();
+    return f;
   }
 
   /**
