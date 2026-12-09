@@ -207,6 +207,8 @@ While a course loads, the game warms everything up so nothing stalls mid-race: i
 
 Settings → **Dynamic resolution** (on by default) trims the render resolution in 10% steps, down to 65% of the preset, when the frame rate sits under about 50 fps, and brings it back in 5% steps when there's room. With a GPU timer it steps up only when the GPU is under 60% of the 60 fps budget; without one it probes a step up and backs off for longer each time a probe fails.
 
+Settings → **Quality** → **Ultra** is for fast graphics cards. It builds the High scene with a little more in it (more sparks, debris and space dust), draws it at 1.5× the resolution each way and lets the browser scale it down (supersampling), and smooths edges with SMAA in place of FXAA, so thin lines, gate numbers and distant ships stay crisp. The supersampled image is capped at about 10.5 million pixels, so a 4K screen gets less than 1.5×. Dynamic resolution still trims it in heavy moments. Run the benchmark after switching: GPU time under about 12 ms leaves room.
+
 Settings → **Show frame rate** displays the frame rate, frame time, CPU and GPU time, draw calls and, when it's trimmed, the render resolution. If a machine struggles, set **Quality** to Low (it turns off bloom, lowers resolution and reduces particles). **Speed effects** (Full, Reduced, Off) turns down speed streaks, radial blur, camera shake and FOV kick; Reduce motion caps it at Reduced. **Controller rumble** turns gamepad vibration on or off.
 
 ## Versions

@@ -8,6 +8,8 @@ import { createSpeedPass } from './space/speedfx.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { presetPixelRatio } from './core/quality.js';
 
 import { storage } from './core/storage.js';
 import { VERSION, BUILT, versionLabel } from './version.js';
@@ -123,8 +125,7 @@ class App {
 
   /** Device pixel ratio for the current quality, capped so high-DPI screens don't melt. */
   _pixelRatio() {
-    const q = this.settings.quality;
-    const base = Math.min(window.devicePixelRatio || 1, q === 'high' ? 1.75 : q === 'medium' ? 1.25 : 1);
+    const base = presetPixelRatio(this.settings.quality, { dpr: window.devicePixelRatio || 1, width: window.innerWidth, height: window.innerHeight });
     return Math.round(base * (this.renderScale ?? 1) * 100) / 100;
   }
 
@@ -146,7 +147,7 @@ class App {
       // instead, after tone mapping, where it works best.
       this.composer = new EffectComposer(this.renderer);
       this.renderPass = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera());
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), q === 'high' ? 0.7 : 0.6, 0.5, 0.82);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), q === 'high' || q === 'ultra' ? 0.7 : 0.6, 0.5, 0.82);
       this.baseBloom = this.bloom.strength;
       this.composer.addPass(this.renderPass);
       // Speed pass (radial blur + edge aberration), driven by the race's SpeedFX; off when idle.
@@ -155,7 +156,9 @@ class App {
       this.composer.addPass(this.speedPass);
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
-      this.composer.addPass(new FXAAPass());
+      // Ultra smooths edges with SMAA (sharper than FXAA, which slightly blurs text-like detail
+      // such as gate numbers and the tunnel grid). It runs on the supersampled image.
+      this.composer.addPass(q === 'ultra' ? new SMAAPass() : new FXAAPass());
     }
     this.resize();
   }
@@ -196,7 +199,7 @@ class App {
     const roster = Array.from({ length: 6 }, (_, i) => ({ id: 'demo' + i, name: AI_NAMES[i], kind: 'ai', design: randomDesign(rng, AI_NAMES[i]) }));
     this.attract = new FlightRace({
       renderer: this.renderer, trackId: track.id, laps: 999, roster, mode: 'attract', seed: 3,
-      settings: { ...this.settings, difficulty: 'hard', quality: this.settings.quality === 'high' ? 'medium' : this.settings.quality },
+      settings: { ...this.settings, difficulty: 'hard', quality: this.settings.quality === 'high' || this.settings.quality === 'ultra' ? 'medium' : this.settings.quality },
     });
     // Let the pack spread out before anyone sees it.
     this.attract.warmup(6);

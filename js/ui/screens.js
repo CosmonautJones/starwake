@@ -316,7 +316,7 @@ export class Screens {
           </div>
           <div class="panel">
             <h3>Graphics</h3>
-            <div class="field"><span>Quality</span><div class="seg" data-k="quality">${['low', 'medium', 'high'].map((q) => `<button data-v="${q}" class="${s.quality === q ? 'is-on' : ''}">${q[0].toUpperCase() + q.slice(1)}</button>`).join('')}</div></div>
+            <div class="field"><span>Quality</span><div class="seg" data-k="quality">${['low', 'medium', 'high', 'ultra'].map((q) => `<button data-v="${q}" class="${s.quality === q ? 'is-on' : ''}">${q[0].toUpperCase() + q.slice(1)}</button>`).join('')}</div><small class="field-note">Ultra draws High at 1.5× resolution with sharper edge smoothing, for fast graphics cards. Run the benchmark to check: GPU time under about 12 ms leaves room.</small></div>
             <label class="field"><span>Field of view <output data-o="fov">${s.fov}°</output></span><input type="range" min="60" max="90" step="1" data-k="fov" value="${s.fov}"></label>
             <label class="check"><input type="checkbox" data-k="reduceMotion" ${s.reduceMotion ? 'checked' : ''}><span>Reduce motion <small>Calmer camera, no speed streaks or shake</small></span></label>
             <div class="field"><span>Speed effects</span><div class="seg" data-k="speedEffects">${[['full', 'Full'], ['reduced', 'Reduced'], ['off', 'Off']].map(([v, l]) => `<button data-v="${v}" class="${(s.speedEffects || 'full') === v ? 'is-on' : ''}">${l}</button>`).join('')}</div><small class="field-note">Speed streaks, radial blur, camera shake and FOV kick. Reduce motion caps this at Reduced.</small></div>
