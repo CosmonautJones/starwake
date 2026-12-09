@@ -1,5 +1,6 @@
-// Starwake audio: everything is synthesized with the Web Audio API.
-// No audio files, no dependencies.
+// Starwake audio: synthesized with the Web Audio API, plus a bank of recorded sound effects
+// (js/core/samples.js, made with ElevenLabs) that replace the synthesized versions of the
+// sounds it covers. Any sound without a decoded recording plays its synthesized version.
 //
 // Bus graph:
 //   one-shots + engine -> sfxBus -----------------------------\
@@ -15,6 +16,8 @@
 //   // every frame while racing:
 //   audio.setEngine({ active: true, speedN, throttle, boost });   // drift/supersonic/wall/scraping/grind optional
 //   audio.has('bump')  // -> true when play('bump') is a known sound
+//   audio.useSamples(new SampleBank()); bank.fetchAll();  // recorded effects (decoded on unlock)
+//   audio.setSfxStyle('synth')  // back to the synthesized effects ('studio' = recorded)
 //   audio.play('gate');
 //   audio.play('laser', { volume: 0.6, pan: -0.3 });
 //   audio.play('explosion', { size: 0.8, distance: 0.2 });
@@ -187,6 +190,9 @@ export class AudioEngine {
     this._rmPhase = 'countdown';
     this._lv = {};
     this._stingerMs = -1e9;
+    // Recorded sound effects (SampleBank) and whether to use them.
+    this._bank = (opts && opts.samples) || null;
+    this._studio = true;
     if (opts && opts.context) {
       this.ctx = opts.context;
       this._offline = true;
@@ -332,6 +338,120 @@ export class AudioEngine {
 
     this._applyVolumes(now, 0.01);
     this._buildEngine();
+    if (this._bank) this._bank.decode(ctx);
+  }
+
+  // -------------------------------------------------------------------------
+  // Recorded sound effects
+
+  /** Use a SampleBank's recordings for the sounds it covers (decoded once the context exists). */
+  useSamples(bank) {
+    this._bank = bank || null;
+    if (this._bank && this.ctx) this._bank.decode(this.ctx);
+  }
+
+  /** 'studio' (recorded, the default) or 'synth' (the synthesized versions). */
+  setSfxStyle(style) {
+    this._studio = style !== 'synth';
+  }
+
+  /**
+   * Resolves once the recordings are decoded, or after `timeoutMs`, whichever comes first.
+   * Never rejects; resolves straight away when there's no context yet (unlock decodes later).
+   */
+  samplesReady(timeoutMs = 1500) {
+    if (!this._bank || !this.ctx) return Promise.resolve(false);
+    const done = this._bank.decode(this.ctx).then(() => true, () => false);
+    return Promise.race([done, new Promise((res) => setTimeout(() => res(false), timeoutMs))]);
+  }
+
+  /** The decoded recording for `name`, when recorded effects are on and it loaded. */
+  _buf(name) {
+    if (!this._studio || !this._bank) return null;
+    return this._bank.buffers[name] || null;
+  }
+
+  /**
+   * Play a recording for `name` into `bus` (or the sfx bus). Shapes level and pitch from the
+   * same opts the synthesized version reads (size, intensity, speed, big). Returns false when
+   * the sound should be skipped (e.g. a feather-light wall touch).
+   */
+  _sample(name, buf, o, t, bus) {
+    const ctx = this.ctx;
+    const s = this._bank.manifest[name] || {};
+    let gain = num(s.gain, 1);
+    let rate = 1 + (this._srng() * 2 - 1) * num(s.jitter, 0);
+    let maxDur = num(s.maxDur, buf.duration);
+    let dest = bus ? bus.in : this.sfxBus;
+    switch (name) {
+      case 'explosion': {
+        const big = !!o.ship || num(o.size, 0.5) > 1;
+        const sz = clamp(num(o.size, 0.5), 0, 1);
+        const d = clamp(num(o.distance, 0), 0, 1);
+        // Small pops are quicker, brighter and shorter; ship deaths are the full, slower boom.
+        gain *= big ? 1.1 : 0.4 + 0.6 * sz;
+        rate *= big ? 0.94 : 1.3 - 0.3 * sz;
+        maxDur *= big ? 1 : 0.35 + 0.65 * sz;
+        if ((sz > 0.4 || big) && d < 0.6) this._dip(Math.min(0.6, (big ? 0.6 : 0.45 * sz) * (1 - d)), t, 0.2 + 0.4 * sz + (big ? 0.3 : 0));
+        break;
+      }
+      case 'demolition':
+        this._dip(0.6, t, 0.6);
+        break;
+      case 'sonicBoom':
+        this._dip(0.5, t, 0.5);
+        break;
+      case 'wall': {
+        const i = clamp(num(o.intensity, 0.5), 0, 1);
+        if (i < 0.02) return false;
+        gain *= 0.2 + 0.8 * i;
+        rate *= 1.15 - 0.25 * i; // light scrapes are thinner, big slams deeper
+        maxDur *= 0.4 + 0.6 * i;
+        break;
+      }
+      case 'passBy': {
+        let sp = num(o.speed, 0.8);
+        if (sp > 3) sp /= 150;
+        sp = clamp(sp, 0.1, 2);
+        rate *= 0.85 + 0.25 * Math.min(1.3, sp); // faster passes sound higher and shorter
+        // Sweep across the stereo field as it goes by, like the synthesized version.
+        const pan = clamp(num(o.pan, 0), -1, 1);
+        if (bus && pan && typeof ctx.createStereoPanner === 'function') {
+          const pn = ctx.createStereoPanner();
+          const dur = Math.min(buf.duration / rate, maxDur);
+          pn.pan.setValueAtTime(pan * 0.9, t);
+          pn.pan.linearRampToValueAtTime(-pan * 0.45, t + dur * 0.6);
+          pn.connect(bus.in);
+          bus.nodes.push(pn);
+          dest = pn;
+        }
+        break;
+      }
+      case 'boostPad':
+        if (o.big) { gain *= 1.2; rate *= 0.93; }
+        break;
+      default:
+        break;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, t);
+    const g = ctx.createGain();
+    const full = buf.duration / rate;
+    const dur = Math.min(full, maxDur);
+    g.gain.setValueAtTime(gain, t);
+    if (full > dur + 0.01) {
+      // Fade a long tail out instead of cutting it.
+      const fade = Math.min(num(s.fade, 0.3), dur * 0.6);
+      g.gain.setValueAtTime(gain, t + dur - fade);
+      g.gain.exponentialRampToValueAtTime(SILENT, t + dur);
+    }
+    src.connect(g);
+    g.connect(dest);
+    src.start(t);
+    src.stop(t + dur + 0.02);
+    this._track(src, [src, g], bus);
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -904,7 +1024,9 @@ export class AudioEngine {
       if (!bus) return; // capped or silent: dropped (and doesn't consume the throttle gap)
       if (gap) this._lastPlay[name] = now;
       try {
-        this._combat(name, o, t, bus);
+        const buf = this._buf(name);
+        if (buf) this._sample(name, buf, o, t, bus);
+        else this._combat(name, o, t, bus);
       } finally {
         this._seal(bus);
       }
@@ -956,6 +1078,19 @@ export class AudioEngine {
       case 'wall': {
         const i = clamp(num(o.intensity, 0.5), 0, 1);
         if (i < 0.02) break;
+        const wb = this._buf('wall');
+        if (wb) {
+          // Cap overlapping recorded wall hits (scrapes fire every few frames).
+          if ((this._active.wall || 0) >= 3) break;
+          const bus = this._bus('wall', 1, 0, 0);
+          if (!bus) break;
+          try {
+            this._sample('wall', wb, o, t, bus);
+          } finally {
+            this._seal(bus);
+          }
+          break;
+        }
         // Thud.
         this._tone({ f: 120, f2: 45, t, type: 'sine', a: 0.003, h: 0.03, r: 0.07 + 0.08 * i, g: 0.08 + 0.28 * i });
         // Body.

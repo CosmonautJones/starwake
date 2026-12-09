@@ -10,6 +10,7 @@ COPY index.html ./
 COPY css ./css
 COPY js ./js
 COPY vendor ./vendor
+COPY assets ./assets
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- "http://127.0.0.1:${PORT}/healthz" >/dev/null || exit 1
