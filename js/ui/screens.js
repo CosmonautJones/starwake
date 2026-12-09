@@ -7,6 +7,7 @@ import { storage, DEFAULT_SETTINGS } from '../core/storage.js';
 import { isLocalRelayUrl } from '../net/transport.js';
 import { resolveRelayUrl, servedByRelay, normalizeRelayUrl, warmRelay, inviteLink } from '../net/online.js';
 import { getCourseDef as getTrackDef, raceCourses, resolveCourseId } from '../flight/courseDefs.js';
+import { LAP_GHOST, ghostSetting } from '../flight/ghost.js';
 import { ARENAS, getArenaDef } from '../flight/arenaDefs.js';
 import { BODIES, randomDesign, normalizeDesign } from '../craft/parts.js';
 import { mulberry32 } from '../core/util.js';
@@ -25,6 +26,26 @@ const html = (s) => {
 const courseName = (def) => (def.daily ? `${def.name} · ${def.dateLabel}` : def.name);
 
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex="0"]';
+
+/** The title-screen card for a friend's ghost link, or ''. */
+function sharedGhostCard(app) {
+  const g = app.sharedGhost;
+  if (!g) return '';
+  const def = getTrackDef(g.ghost.course);
+  return `<div class="panel ghost-card" role="region" aria-label="Ghost challenge">
+    <p class="ghost-card-kicker">Ghost challenge</p>
+    <p class="ghost-card-line"><b>${escapeHtml(g.pilot)}</b> flew a <b>${formatTime(g.ghost.time)}</b> lap on <b>${escapeHtml(def.name)}</b>.</p>
+    <div class="row"><button class="primary" data-ghost="race" autofocus>Race the ghost</button><button data-ghost="dismiss" data-sound="back">Not now</button></div>
+  </div>`;
+}
+
+/** "You beat Mara's ghost by 0.512 s" and the like, for the results screen. */
+function ghostVsLine({ pilot, delta, time }) {
+  const who = `${escapeHtml(pilot)}'s`;
+  if (delta == null) return `${who} ghost lap: ${formatTime(time)}`;
+  if (Math.abs(delta) < 0.0005) return `Dead heat with ${who} ghost lap`;
+  return delta < 0 ? `Your best lap beat ${who} ghost by ${(-delta).toFixed(3)} s` : `${who} ghost lap was ${delta.toFixed(3)} s faster. Race again?`;
+}
 
 export class Screens {
   constructor(app) {
@@ -179,8 +200,9 @@ export class Screens {
             <path class="thin" pathLength="100" d="M40 16 Q 300 44 900 28"/>
           </svg>
           <p class="tagline">Race down glowing wormholes, or drop into an open arena and fight it out.</p>
+          ${sharedGhostCard(app)}
           <nav class="menu" aria-label="Main menu">
-            <button data-go="play" data-game="race" autofocus><b>Wormhole race</b><small>Fly the tunnel against AI pilots, or practise solo</small></button>
+            <button data-go="play" data-game="race" ${app.sharedGhost ? '' : 'autofocus'}><b>Wormhole race</b><small>Fly the tunnel against AI pilots, or practise solo</small></button>
             <button data-go="play" data-game="battle"><b>Battle</b><small>Free-roam dogfight arena — first to the kill target wins</small></button>
             <button data-go="lobbyEntry"><b>Multiplayer</b><small>Host or join a race or battle lobby</small></button>
             <button data-go="hangar"><b>Hangar</b><small>Build and paint your craft</small></button>
@@ -197,6 +219,9 @@ export class Screens {
         </footer>
       </section>`);
     el.addEventListener('click', (e) => {
+      const ga = e.target.closest('[data-ghost]')?.dataset.ghost;
+      if (ga === 'race') { app.raceSharedGhost(); return; }
+      if (ga === 'dismiss') { app.sharedGhost = null; this.show('title'); return; }
       const btn = e.target.closest('[data-go]');
       const go = btn?.dataset.go;
       if (go === 'hangar') this.show('hangar');
@@ -242,7 +267,7 @@ export class Screens {
             <div class="field"><span>Skill</span>${seg('difficulty', ['easy', 'normal', 'hard'], s.difficulty, cap)}</div>
             <div class="field-pair">
               <div class="field"><span>Laps</span>${seg('laps', [1, 2, 3, 5], s.laps)}</div>
-              <div class="field"><span>Ghost</span>${seg('ghost', [1, 0], s.ghost ? 1 : 0, (v) => (v ? 'On' : 'Off'))}</div>
+              <div class="field"><span>Ghost</span>${seg('ghost', ['lap', 'race', 'off'], ghostSetting(s.ghost), (v) => ({ lap: 'Best lap', race: 'Best race', off: 'Off' })[v])}</div>
             </div>
             <div class="field"><span>Hazards</span>${seg('hazards', [0, 0.3, 0.6, 1], [0, 0.3, 0.6, 1].includes(s.hazards) ? s.hazards : 0.6, (v) => ({ 0: 'Off', 0.3: 'Light', 0.6: 'Normal', 1: 'Heavy' })[v])}</div>
             <div class="field"><span>Track assist</span>${seg('trackAssist', assistLevels, assistCur, (v) => ({ 0: 'Off', 0.4: 'Light', 0.7: 'Normal', 1: 'Strong' })[v])}</div>`;
@@ -275,7 +300,10 @@ export class Screens {
       const assist = (s.trackAssist ?? 0.7) <= 0 ? 'Track assist is off.' : 'Centre the mouse and the ship follows the tunnel by itself.';
       const hz = s.hazards > 0 ? ' Watch for drifting plasmoids and Vesk ambushes.' : '';
       $('[data-k=medals]', el).innerHTML = targetsPanel(getTrackDef(s.trackId), s.laps);
-      const ghost = s.ghost && storage.loadGhost(s.trackId, s.laps) ? ' Your best run here races as a ghost.' : '';
+      const gm = ghostSetting(s.ghost);
+      const tid = resolveCourseId(s.trackId);
+      const ghost = gm === 'lap' ? (storage.loadGhost(tid, LAP_GHOST) ? ' Your best lap here flies with you every lap as a ghost.' : ' Finish a race here and your best lap becomes a ghost.')
+        : gm === 'race' && storage.loadGhost(tid, s.laps) ? ' Your best race here flies with you as a ghost.' : '';
       note.textContent = (s.aiCount === 0 ? 'Time trial: just you and the clock. Beat the medal times. ' : `${s.aiCount} AI pilot${s.aiCount > 1 ? 's' : ''} on ${s.difficulty} skill. `) + assist + ' Fly through the amber gates for extra boost.' + hz + ghost;
     };
     updateNote();
@@ -440,7 +468,7 @@ export class Screens {
     return { el, onBack: () => app.pause(false) };
   }
 
-  results({ results, rank, records, mode, trackName, game, teams, career }) {
+  results({ results, rank, records, mode, trackName, game, teams, career, ghostVs = null, courseId = null }) {
     const app = this.app;
     const me = app.race?.player?.id;
     const battle = game === 'battle';
@@ -462,6 +490,8 @@ export class Screens {
       ? (teams[0] === teams[1] ? 'A draw' : (teams[0] > teams[1]) === (myTeam === 0) ? 'Your crew won' : 'Your crew lost')
       : rank == null ? (battle ? 'Battle over' : 'Race complete') : rank === 1 ? (battle ? 'You won the battle' : 'You won') : `You ${battle ? 'placed' : 'finished'} ${ordinal(rank)}`;
     const badges = [records.raceBest && 'New best race time', records.lapBest && 'New best lap'].filter(Boolean);
+    const vs = ghostVs ? ghostVsLine(ghostVs) : '';
+    const canShare = mode === 'solo' && !battle && courseId && app.lapGhostFor(courseId);
     const head = battle
       ? '<th>#</th><th>Pilot</th><th>Craft</th><th class="num">Kills</th><th class="num">Deaths</th>'
       : '<th>#</th><th>Pilot</th><th>Craft</th><th class="num">Time</th><th class="num">Best lap</th><th class="num">Kills</th>';
@@ -473,6 +503,7 @@ export class Screens {
           <h2 class="${(teams ? headline === 'Your crew won' : rank === 1) ? 'win' : ''}">${headline}</h2>
           ${teamLine ? `<p class="team-line">${teamLine}</p>` : ''}
           ${badges.length ? `<p class="badges">${badges.map((b) => `<span>${b}</span>`).join('')}</p>` : ''}
+          ${vs ? `<p class="ghost-vs" data-tone="${ghostVs.delta != null && ghostVs.delta < 0 ? 'ahead' : 'behind'}">${vs}</p>` : ''}
           ${resultsPanel(career)}
           <div class="standings-wrap">
             <table class="standings">
@@ -485,13 +516,30 @@ export class Screens {
               ? (isHost ? '<button class="primary" data-act="lobby" autofocus>Back to lobby</button>' : '<p class="note waiting">Waiting for the host to return to the lobby…</p>') + '<button data-act="leave" data-sound="back">Leave</button>'
               : `<button class="primary" data-act="again" autofocus>${battle ? 'Fight again' : 'Race again'}</button><button data-act="hangar">Hangar</button><button data-act="menu" data-sound="back">Main menu</button>`}
             ${app.race?.replays?.hasHighlights ? '<button data-act="highlights">Watch highlights</button>' : ''}
+            ${canShare ? `<button data-act="shareGhost" title="A link that lets a friend race your best lap on this course">${isTouchDevice() ? 'Share' : 'Copy'} ghost link</button>` : ''}
           </div>
+          <p class="note share-note" data-k="shareNote" hidden></p>
         </div>
       </section>`);
     el.addEventListener('click', (e) => {
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (act === 'again') app.restartSolo();
       if (act === 'highlights') app.watchHighlights();
+      if (act === 'shareGhost') {
+        const n = $('[data-k=shareNote]', el);
+        app.shareGhost(courseId).then((r) => {
+          if (r === 'cancelled') return;
+          n.hidden = false;
+          if (r === 'copied') n.textContent = 'Link copied. Anyone who opens it races your best lap here as a ghost.';
+          else if (r === 'shared') n.textContent = 'Shared. Anyone who opens the link races your best lap here as a ghost.';
+          else if (r && r.url) {
+            n.innerHTML = 'Copy this link and send it to a friend: <input class="share-link" readonly>';
+            const inp = $('input', n);
+            inp.value = r.url;
+            inp.focus(); inp.select();
+          } else n.textContent = "Couldn't make a ghost link for this course.";
+        });
+      }
       if (act === 'hangar') app.backToAttract().then(() => this.show('hangar'));
       if (act === 'menu') app.backToAttract().then(() => this.show('title'));
       if (act === 'lobby') { app.net.backToLobby(); app.backToAttract().then(() => this.show('lobby')); }

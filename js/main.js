@@ -19,7 +19,7 @@ import { SampleBank } from './core/samples.js';
 import { MusicBank } from './core/music.js';
 import { Input } from './core/input.js';
 import { RaceFeel } from './core/feel.js';
-import { mulberry32, randomId, $ } from './core/util.js';
+import { mulberry32, randomId, formatTime, $ } from './core/util.js';
 import { randomDesign, normalizeDesign } from './craft/parts.js';
 import { COURSES, getCourseDef, isCourseId, resolveCourseId } from './flight/courseDefs.js';
 import { ARENAS, getArenaDef } from './flight/arenaDefs.js';
@@ -29,6 +29,8 @@ import { Hud } from './ui/hud.js';
 import { Screens } from './ui/screens.js';
 import { TouchControls, isTouchDevice } from './ui/touch.js';
 import { parseInvite } from './net/online.js';
+import { LAP_GHOST, ghostSetting } from './flight/ghost.js';
+import { decodeGhostLink, ghostLinkUrl, ghostParam } from './flight/ghostLink.js';
 import { Bench, DynamicResolution, GpuTimer, gpuName, reportText } from './core/bench.js';
 
 const SKIP_PAD = ['confirm', 'back', 'pause', 'fire', 'missile', 'reset', 'camera', 'dodge'];
@@ -102,7 +104,11 @@ class App {
 
     const quick = params.get('quick');
     const invite = parseInvite(location.search);
-    this.ensureAttract().then(() => {
+    // A friend's ghost link (#ghost=…): read it while the menu scene loads.
+    this.sharedGhost = null;
+    const shared = this.readGhostLink(location.hash);
+    addEventListener('hashchange', () => this.readGhostLink(location.hash).then((g) => { if (g && !this.race) this.screens.show('title'); }));
+    Promise.all([this.ensureAttract(), shared]).then(() => {
       $('#boot').classList.add('done');
       if (params.get('bench') === '1') this.startBenchmark();
       else if (quick === 'race') this.startSoloRace({ trackId: params.get('track') || this.settings.trackId });
@@ -309,8 +315,8 @@ class App {
     const roster = [];
     for (let i = 0; i < aiCount; i++) roster.push({ id: 'ai-' + i, name: names[i], kind: 'ai', design: randomDesign(rng, names[i]) });
     roster.push({ id: 'me', name: s.playerName || 'Pilot', kind: 'player', design: this.playerDesign() });
-    this.lastSolo = { game: 'race', trackId, aiCount, laps };
-    await this.launchRace({ game: 'race', trackId, laps, roster, mode: 'solo', seed, bench: !!opts.bench, settingsPatch: opts.settingsPatch });
+    this.lastSolo = { game: 'race', trackId, aiCount, laps, ghost: opts.ghost };
+    await this.launchRace({ game: 'race', trackId, laps, roster, mode: 'solo', seed, bench: !!opts.bench, settingsPatch: opts.settingsPatch, ghost: opts.ghost });
   }
 
   // ------------------------------------------------------------ benchmark
@@ -411,7 +417,59 @@ class App {
     await this.launchRace({ game, teams: detail.teams && game === 'battle', hazards: detail.hazards, trackId: detail.trackId, laps: detail.laps, target: detail.target, timeLimit: detail.timeLimit, roster, mode: 'multi', seed: detail.seed, goAt: performance.now() + (detail.countdownMs || 6000) });
   }
 
-  async launchRace({ game = 'race', teams = false, hazards, trackId, laps, target, timeLimit, roster, mode, seed, goAt, bench = false, settingsPatch = null }) {
+  /**
+   * Read a #ghost=… link (see js/flight/ghostLink.js) into this.sharedGhost and tidy the address
+   * bar. Resolves the shared ghost, or null. Never rejects.
+   */
+  async readGhostLink(hash) {
+    const v = ghostParam(hash);
+    if (!v) return null;
+    const got = await decodeGhostLink(v);
+    try { history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ }
+    if (!got) { this.toast?.("That ghost link didn't work. Ask for a fresh one.", 'warn'); return null; }
+    this.sharedGhost = got;
+    return got;
+  }
+
+  /** Race the shared ghost: a time trial on its course, the ghost flying every lap. */
+  raceSharedGhost() {
+    const g = this.sharedGhost;
+    if (!g) return;
+    this.saveSettings({ trackId: g.ghost.course });
+    return this.startSoloRace({ trackId: g.ghost.course, aiCount: 0, ghost: { saved: g.ghost, mode: 'lap', pilot: g.pilot } });
+  }
+
+  /** The ghost to race in a solo race, from the Ghost setting: { saved, mode, pilot } or null. */
+  ownGhost(courseId, laps) {
+    const m = ghostSetting(this.settings.ghost);
+    if (m === 'off') return null;
+    const saved = storage.loadGhost(courseId, m === 'lap' ? LAP_GHOST : laps);
+    return saved ? { saved, mode: m, pilot: null } : null;
+  }
+
+  /** Your best lap on a course as a ghost, or null. */
+  lapGhostFor(courseId) {
+    return storage.loadGhost(courseId, LAP_GHOST);
+  }
+
+  /**
+   * Share your best lap on `courseId` as a link: the phone's share sheet where there is one,
+   * otherwise the clipboard. Resolves 'shared', 'copied', { url } (copy it yourself) or null.
+   */
+  async shareGhost(courseId) {
+    const g = this.lapGhostFor(courseId);
+    if (!g) return null;
+    const url = await ghostLinkUrl(g, { pilot: this.settings.playerName, href: location.origin + location.pathname });
+    if (!url) return null;
+    const def = getCourseDef(courseId);
+    const text = `Beat my ${formatTime(g.time)} lap on ${def.name} in Starwake`;
+    if (isTouchDevice() && navigator.share) {
+      try { await navigator.share({ title: 'Starwake ghost', text, url }); return 'shared'; } catch (err) { if (err?.name === 'AbortError') return 'cancelled'; }
+    }
+    try { await navigator.clipboard.writeText(url); return 'copied'; } catch { return { url }; }
+  }
+
+  async launchRace({ game = 'race', teams = false, hazards, trackId, laps, target, timeLimit, roster, mode, seed, goAt, bench = false, settingsPatch = null, ghost = undefined }) {
     this.endRace();
     const battle = game === 'battle';
     this.screens.show('loading', { trackId, game });
@@ -422,7 +480,7 @@ class App {
         renderer: this.renderer, game, teams, hazards, trackId: battle ? getArenaDef(trackId).id : getCourseDef(trackId).id, laps, target, timeLimit,
         roster, mode, seed, net: mode === 'multi' ? this.net : null,
         settings: { ...this.settings, ...settingsPatch }, autopilot: this.autopilot, goAt,
-        ghost: mode === 'solo' && !battle && !bench && this.settings.ghost ? storage.loadGhost(getCourseDef(trackId).id, laps) : null,
+        ghost: ghost !== undefined ? ghost : mode === 'solo' && !battle && !bench ? this.ownGhost(getCourseDef(trackId).id, laps) : null,
         onEvent: (e) => this.onRaceEvent(e),
       });
     } catch (err) {
@@ -563,7 +621,12 @@ class App {
     const rank = me ? results.indexOf(me) + 1 : null;
     let records = { raceBest: false, lapBest: false };
     if (me && !me.dnf && !this.race.battle) records = storage.submitRecord(this.race.def.id, this.race.laps, me.time, me.bestLap);
-    if (me && !me.dnf && this.race.ghostRun?.result) storage.saveGhost(this.race.ghostRun.result);
+    const gr = this.race.ghostRun;
+    if (me && !me.dnf && gr?.result) storage.saveGhost(gr.result);
+    const lapG = gr?.flushLap();
+    if (me && !me.dnf && lapG) storage.saveGhost(lapG); // best lap (key course:0)
+    // Against a friend's ghost: how you did (best lap against their lap; negative is faster).
+    const ghostVs = gr?.pilot && gr.track ? { pilot: gr.pilot, delta: gr.final, time: gr.track.time } : null;
     this.audio.play(rank === 1 ? 'win' : 'lose');
     this.audio.duck(true);
     this.input.setRaceMode(false);
@@ -582,7 +645,7 @@ class App {
       });
     } catch (err) { console.warn('Career update skipped:', err); }
     this.run = null;
-    this.resultsProps = { results, rank, records, mode: this.race.mode, trackName: this.race.def.name, game: this.race.game, teams, career };
+    this.resultsProps = { results, rank, records, mode: this.race.mode, trackName: this.race.def.name, game: this.race.game, teams, career, ghostVs, courseId: this.race.battle ? null : this.race.def.id };
     this.screens.overlay('results', this.resultsProps);
   }
 

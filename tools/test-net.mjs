@@ -478,6 +478,9 @@ async function partC() {
     });
 
     await step('max rooms: a new room past the limit is refused with "busy"', async () => {
+      // Earlier steps' rooms close asynchronously; on a slow machine one can still count against
+      // the limit here, so wait for them to go first.
+      for (let i = 0; i < 40 && srv.relay.rooms.size > 0; i++) await sleep(50);
       const ts = ['RMAA', 'RMAB', 'RMAC'].map((r) => { const t = new WsTransport(url); return [t, t.open(r)]; });
       try {
         await Promise.all(ts.map(([, p]) => p));

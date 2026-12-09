@@ -180,7 +180,11 @@ export class FlightRace {
     // Replays (finish replay, highlights) for real matches; a ghost of your best run in solo races.
     this.replays = this.mode === 'attract' ? null : new ReplayDirector(this);
     this.ghostRun = this.mode === 'solo' && !this.battle && this.player
-      ? new GhostRun(this.scene, { saved: o.ghost || null, courseId: this.def.id, laps: this.laps, design: this.player.design }) : null;
+      ? new GhostRun(this.scene, {
+        // o.ghost: { saved, mode: 'race' | 'lap', pilot } (a bare stored ghost still works as 'race').
+        ...(o.ghost && o.ghost.saved !== undefined ? o.ghost : { saved: o.ghost || null }),
+        courseId: this.def.id, laps: this.laps, design: this.player.design, lapLength: this.course.length,
+      }) : null;
     this.hitStop = 0;
 
     if (this.net) this._bindNet();
