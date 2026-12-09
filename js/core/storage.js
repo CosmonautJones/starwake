@@ -14,7 +14,7 @@ const KEYS = {
 
 export const DEFAULT_SETTINGS = {
   playerName: 'Pilot',
-  masterVol: 0.8, sfxVol: 0.9, musicVol: 0.5, sfxStyle: 'studio',
+  masterVol: 0.8, sfxVol: 0.9, musicVol: 0.5, sfxStyle: 'studio', musicStyle: 'studio',
   quality: 'high', dynamicRes: true, fov: 72, reduceMotion: false, showFps: false, speedEffects: 'full', rumble: true,
   cameraMode: 'chase', mouseSens: 1, invertY: false, lockMouse: true,
   laps: 2, aiCount: 5, difficulty: 'normal', trackId: 'corona', trackAssist: 0.7, aimAssist: 1, flightAssist: 0.7, hazards: 0.6,
