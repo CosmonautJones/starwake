@@ -209,6 +209,8 @@ Settings → **Dynamic resolution** (on by default) trims the render resolution 
 
 Settings → **Quality** → **Ultra** is for fast graphics cards. It builds the High scene with a little more in it (more sparks, debris and space dust), draws it at 1.5× the resolution each way and lets the browser scale it down (supersampling), and smooths edges with SMAA in place of FXAA, so thin lines, gate numbers and distant ships stay crisp. The supersampled image is capped at about 10.5 million pixels, so a 4K screen gets less than 1.5×. Dynamic resolution still trims it in heavy moments. Run the benchmark after switching: GPU time under about 12 ms leaves room.
 
+Motion stays even on any refresh rate. The race simulates at a fixed 120 steps a second, which divides 60 Hz evenly but not 75, 90, 144, 165 or 240 Hz, where some frames would get one step and some none and ships would move in uneven jumps. Each frame draws every ship carried forward by the part of a step left over since its last one, then puts the simulation's own pose back, so physics and multiplayer see exactly what they did before. `tools/smooth-sim.mjs` measures it: at 144 Hz the frame-to-frame movement went from 45% uneven to under 0.01%, and at 60 Hz nothing changes.
+
 Settings → **Show frame rate** displays the frame rate, frame time, CPU and GPU time, draw calls and, when it's trimmed, the render resolution. If a machine struggles, set **Quality** to Low (it turns off bloom, lowers resolution and reduces particles). **Speed effects** (Full, Reduced, Off) turns down speed streaks, radial blur, camera shake and FOV kick; Reduce motion caps it at Reduced. **Controller rumble** turns gamepad vibration on or off.
 
 ## Versions
