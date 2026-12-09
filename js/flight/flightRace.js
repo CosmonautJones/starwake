@@ -34,6 +34,7 @@ import { GhostRun } from '../space/ghostView.js';
 import { Cockpit } from '../space/cockpit.js';
 import { createSetpieces } from './setpieces.js';
 import { buildSetpieceViews } from '../space/setpieceView.js';
+import { sceneQuality } from '../core/quality.js';
 
 const FIXED_DT = 1 / 120;
 const COUNTDOWN = 3;
@@ -66,7 +67,9 @@ export class FlightRace {
     this.o = o;
     this.mode = o.mode;
     this.settings = o.settings || {};
-    this.quality = this.settings.quality || 'high';
+    // Ultra draws the High scene at a higher resolution (see main.js) with a little more in it.
+    this.ultra = this.settings.quality === 'ultra';
+    this.quality = sceneQuality(this.settings.quality);
     this.laps = o.laps;
     this.seed = o.seed ?? 1;
     this.net = o.net || null;
@@ -100,10 +103,10 @@ export class FlightRace {
     this.tunnel = this.battle ? null : new Tunnel(this.scene, this.course, { color: this.def.theme.accent, quality: this.quality });
     this.pickupViews = new Map();
 
-    this.sparks = new Sparks(this.scene, this.quality === 'low' ? 300 : 700);
-    this.shatter = new Shatter(this.scene, { max: this.quality === 'low' ? 250 : 500 });
+    this.sparks = new Sparks(this.scene, this.quality === 'low' ? 300 : this.ultra ? 1000 : 700);
+    this.shatter = new Shatter(this.scene, { max: this.quality === 'low' ? 250 : this.ultra ? 700 : 500 });
     this.explosions = new Explosions(this.scene, { max: 24 });
-    this.dust = this.mode === 'attract' ? null : new SpaceDust(this.scene, { count: this.quality === 'low' ? 300 : 700 });
+    this.dust = this.mode === 'attract' ? null : new SpaceDust(this.scene, { count: this.quality === 'low' ? 300 : this.ultra ? 1100 : 700 });
     // Destruction: ships and rocks break into real tumbling pieces.
     this.debris = new Debris(this.scene, {
       quality: this.quality, reduceMotion: !!this.settings.reduceMotion,

@@ -2,6 +2,7 @@
 // A GPU-bound frame costs base * scale^2 (pixels scale with the square), and the display's
 // vsync rounds every frame up to a whole number of refreshes.
 import { summarize, DynamicResolution, percentile, GpuTimer, reportText, Bench, hitchLine } from '../js/core/bench.js';
+import { presetPixelRatio, sceneQuality, ULTRA_MAX_PIXELS } from '../js/core/quality.js';
 
 let failed = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) failed++; };
@@ -124,6 +125,17 @@ check(reportText(null).includes('no frames'), 'report text copes with an empty r
   check(text.includes('Mid-run: 2 shaders compiled, 1 buffers or textures uploaded · prewarm 57 shaders in 310 ms') && text.includes('Hitch at 2.1 s'), 'report lists the prewarm and each hitch');
   b.event('late');
   check(b.events.at(-1).type !== 'late', 'events after the run are ignored');
+}
+
+// Quality presets: Ultra supersamples within a pixel budget and builds the High scene.
+{
+  const pr = (q, dpr, width, height) => presetPixelRatio(q, { dpr, width, height });
+  check(pr('high', 1, 3440, 1296) === 1 && pr('medium', 2, 1920, 1080) === 1.25 && pr('low', 2, 1920, 1080) === 1, 'presets keep their old resolutions');
+  check(pr('ultra', 1, 1920, 1080) === 1.5, 'Ultra draws 1.5× each way on a 1080p screen');
+  const wide = pr('ultra', 1, 3440, 1296);
+  check(wide > 1.3 && 3440 * 1296 * wide * wide <= ULTRA_MAX_PIXELS + 1, `Ultra on 3440×1296 stays within the pixel budget (${wide.toFixed(2)}×)`);
+  check(pr('ultra', 1.5, 3840, 2160) >= pr('high', 1.5, 3840, 2160), 'Ultra never draws less than High, even on a 4K screen');
+  check(sceneQuality('ultra') === 'high' && sceneQuality('medium') === 'medium' && sceneQuality(undefined) === 'high', 'Ultra builds the High scene');
 }
 
 if (failed) { console.error(`${failed} bench check(s) failed`); process.exit(1); }
