@@ -45,7 +45,8 @@ Ships handle like Rocket League cars in a pod-race tunnel:
 
 ### Ghosts and replays
 
-- **Ghosts**: in solo races your best run on each course and lap count is saved and races with you as a translucent ghost. Under the lap counter the HUD shows how far ahead (green) or behind (orange) of it you are. Turn it off with Ghost in race setup.
+- **Ghosts**: in solo races a translucent ghost flies with you. Ghost in race setup picks which: **Best lap** (the default) is your fastest lap on the course, which restarts at the line every lap whatever the lap count; **Best race** is your fastest whole race on that course and lap count. Under the lap counter the HUD shows how far ahead (green) or behind (orange) of it you are.
+- **Ghost links**: after a race, **Copy ghost link** (**Share** on a phone) makes a link to your best lap on that course. Whoever opens it gets a "Ghost challenge" card on the title screen and races your lap as a time trial, with your craft as the ghost, and the results say who was faster. The whole ghost travels inside the link's `#ghost=` part (about 6 KB for a 40-second lap, compressed), so no server is involved and nothing is uploaded; links are checked before use and a broken one is simply refused.
 - **Finish replay**: when you cross the line you get a short slow-motion replay from a few camera angles. Press any key, click or press a controller button to skip it.
 - **Highlights**: demolitions, supersonic near misses and photo finishes are saved as you race. Choose **Watch highlights** on the results screen.
 - In single-player, demolishing a rival briefly slows time. Reduce motion turns this off and plays replays at normal speed.
@@ -189,6 +190,7 @@ node tools/hazard-sim.mjs            # hazards: drones fight, plasmoids are iden
 node tools/test-net.mjs              # multiplayer: both transports, relay server, error paths
 node tools/bench-sim.mjs             # benchmark stats, dynamic resolution controller, GPU timer
 node tools/music-sim.mjs             # recorded music: loop points, crossfades, countdown filter, fallbacks
+node tools/ghost-link-sim.mjs        # best-lap ghosts on a real race, ghost links round trip and refuse bad links
 npm test                             # all of the above together
 ```
 

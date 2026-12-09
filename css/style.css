@@ -364,6 +364,15 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .results-card h2 { font: 800 clamp(30px, 3.8vw, 52px)/1.05 var(--display); letter-spacing: -0.03em; margin: 4px 0 12px; transform: skewX(-9deg); transform-origin: left; }
 .results-card h2.win { background: linear-gradient(100deg, #fff1c2, var(--gold) 45%, var(--nitro)); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 22px rgba(255, 170, 60, 0.45)); }
 .badges { display: flex; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
+.ghost-vs { margin: -4px 0 12px; font-weight: 600; color: #8fe9ff; }
+.ghost-vs[data-tone="ahead"] { color: var(--good); }
+.share-note { margin: 10px 0 0; }
+.share-link { width: 100%; margin-top: 6px; font: inherit; font-size: 13px; color: var(--text); background: rgba(4, 6, 22, 0.6); border: 1px solid var(--edge); border-radius: 10px; padding: 8px 10px; }
+/* A friend's ghost link: a card above the main menu. */
+.ghost-card { max-width: 520px; padding: 16px 20px; margin: 0 0 16px; border-radius: 20px; border: 1px solid rgba(143, 233, 255, 0.45); box-shadow: 0 0 30px rgba(143, 233, 255, 0.12); }
+.ghost-card-kicker { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #8fe9ff; }
+.ghost-card-line { margin: 6px 0 12px; }
+.ghost-card .row { gap: 10px; }
 .badges span { font-weight: 700; font-size: 13.5px; color: #241603; background: linear-gradient(100deg, var(--gold), var(--nitro)); padding: 5px 14px; border-radius: 999px; }
 .standings { width: 100%; border-collapse: separate; border-spacing: 0 5px; font-size: 15px; }
 .standings th { text-align: left; color: var(--muted); font-weight: 500; font-size: 13.5px; padding: 4px 10px; }

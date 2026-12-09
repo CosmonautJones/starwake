@@ -22,6 +22,15 @@ const clampI = (v, m) => Math.max(-m, Math.min(m, Math.round(v)));
 
 export function ghostKey(courseId, laps) { return `${courseId}:${laps}`; }
 
+/** The Ghost setting as 'lap', 'race' or 'off' (older saves stored true/false). */
+export function ghostSetting(v) {
+  if (v === 'lap' || v === 'race' || v === 'off') return v;
+  return v ? 'lap' : 'off';
+}
+
+/** `laps` value that marks a one-lap ghost (your best lap on a course, whatever the lap count). */
+export const LAP_GHOST = 0;
+
 /** Samples a ship every 1/hz seconds of race clock (call tick() once per fixed step). */
 export class GhostRecorder {
   constructor(hz = GHOST_HZ) {
@@ -88,10 +97,47 @@ export function encodeGhost(samples, { course, laps, time, design, hz = GHOST_HZ
   };
 }
 
+/** Race-clock time (s) at which raw samples first reach course distance d, interpolated; null if never. */
+function crossTime(samples, hz, d) {
+  for (let i = 0; i < samples.length; i++) {
+    if (samples[i][7] < d) continue;
+    if (i === 0) return 0;
+    const a = samples[i - 1][7], b = samples[i][7];
+    return (i - 1 + (b > a ? (d - a) / (b - a) : 1)) / hz;
+  }
+  return null;
+}
+
+/**
+ * Cut lap `lap` (0-based) out of a recorded run as a one-lap ghost: its course distance starts
+ * at 0 on the line, `time` is the lap time and `lead` is how far into the first sample the line
+ * was crossed (play it back at lapClock + lead). Returns the packed ghost, or null.
+ */
+export function lapGhost(samples, { hz = GHOST_HZ, lap, lapLength, lapTime, course, design }) {
+  if (!(lapLength > 0) || !(lap >= 0) || !samples || samples.length < 2) return null;
+  const t0 = crossTime(samples, hz, lap * lapLength); // lap 0 starts on the line too (ship.js)
+  let t1 = crossTime(samples, hz, (lap + 1) * lapLength);
+  // The finishing lap can end between the last sample and the next: trust the lap time then.
+  if (t1 == null && t0 != null && lapTime > 0 && (samples.length - 1) / hz >= t0 + lapTime - 2 / hz) t1 = t0 + lapTime;
+  if (t0 == null || t1 == null || !(t1 > t0)) return null;
+  const i0 = Math.floor(t0 * hz + 1e-9);
+  const i1 = Math.min(samples.length - 1, Math.ceil(t1 * hz) + 1);
+  const shift = lap * lapLength;
+  const sub = samples.slice(i0, i1 + 1).map((s) => { const c = s.slice(); c[7] -= shift; return c; });
+  if (sub.length < 2) return null;
+  const g = encodeGhost(sub, { course, laps: LAP_GHOST, time: Number.isFinite(lapTime) && lapTime > 0 ? lapTime : t1 - t0, design, hz });
+  g.lead = +(t0 - i0 / hz).toFixed(4);
+  return g;
+}
+
 /** Returns a GhostTrack, or null if the object isn't a usable ghost. */
 export function decodeGhost(g) {
   try {
     if (!g || g.v !== GHOST_VERSION || !Number.isFinite(g.n) || g.n < 2 || !Array.isArray(g.o) || typeof g.data !== 'string') return null;
+    if (g.o.length !== 4 || !g.o.every(Number.isFinite) || !Number.isFinite(g.time)) return null;
+    if (g.lead != null && !(g.lead >= 0 && g.lead <= 1)) return null;
+    if (g.hz != null && !(Number.isInteger(g.hz) && g.hz >= 1 && g.hz <= 60)) return null;
+    if (g.n > 60 * 3600) return null;
     const bytes = fromB64(g.data);
     if (bytes.length !== g.n * BYTES) return null;
     return new GhostTrack(bytes, g);
@@ -107,6 +153,7 @@ export class GhostTrack {
     const n = g.n;
     this.n = n; this.hz = g.hz || GHOST_HZ; this.time = g.time; this.design = g.design;
     this.course = g.course; this.laps = g.laps;
+    this.lead = g.lead || 0; // one-lap ghosts: seconds into the track at which the lap line is crossed
     this.pos = new Float32Array(n * 3);
     this.quat = new Float32Array(n * 4);
     this.dist = new Float32Array(n);

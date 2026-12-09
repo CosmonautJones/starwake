@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS = {
   laps: 2, aiCount: 5, difficulty: 'normal', trackId: 'corona', trackAssist: 0.7, aimAssist: 1, flightAssist: 0.7, hazards: 0.6,
   arenaId: 'driftyard', battleBots: 5, battleTeams: false, battleTarget: 10, battleTime: 300,
   netKind: 'tabs', relayUrl: '',
-  ghost: true,
+  ghost: 'lap', // 'lap' (your best lap), 'race' (your best whole run) or 'off'
   tiltSteer: false,
 };
 
