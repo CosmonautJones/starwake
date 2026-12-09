@@ -195,6 +195,7 @@ export class Hud {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.dpr = dpr;
     this.w = window.innerWidth; this.h = window.innerHeight;
+    document.documentElement.classList.toggle('short-hud', this.h <= 500);
     this.overlay.width = Math.round(this.w * dpr);
     this.overlay.height = Math.round(this.h * dpr);
     this.race.setViewport?.(this.w, this.h);
@@ -502,12 +503,20 @@ export class Hud {
     g.font = `600 12px ${UI_FONT}`;
     g.textAlign = 'center';
 
+    // Phones: a short screen, so markers shrink, names go (except your target's), and anything
+    // drawn over your own ship fades so the ship stays visible.
+    const root = document.documentElement.classList;
+    const compact = root.contains('touch-race') || root.contains('short-hud');
+    const k = compact ? 0.62 : 1;
+    const me = compact ? this._project(p.pos) : null;
+
     // Rivals: curved brackets, names, lock rings.
     for (const e of race.entities) {
       if (e === race.player || !e.connected || e.sim.dead) continue;
       const pr = this._project(e.sim.pos);
       if (!pr.onScreen || pr.dist > 1400) continue;
-      const size = clamp(900 / pr.dist, 10, 34);
+      const size = clamp(900 / pr.dist, 10, 34) * k;
+      g.globalAlpha = me && Math.hypot(pr.x - me.x, pr.y - me.y) < 70 ? 0.4 : 1;
       const locked = s.lock.id === e.id;
       const soft = race.aim.onTarget === e.id;
       const mate = e.team != null && e.team === race.player.team;
@@ -530,25 +539,28 @@ export class Hud {
         g.beginPath(); g.arc(pr.x, pr.y, size, mid - 0.42, mid + 0.42); g.stroke();
       }
       if (locked) {
-        const rr = size + 8;
+        const rr = size + 8 * k;
         if (!s.lock.locked) {
-          g.globalAlpha = 0.25; g.beginPath(); g.arc(pr.x, pr.y, rr, 0, TAU); g.stroke(); g.globalAlpha = 1;
-          g.lineWidth = 3;
+          const a = g.globalAlpha;
+          g.globalAlpha = a * 0.25; g.beginPath(); g.arc(pr.x, pr.y, rr, 0, TAU); g.stroke(); g.globalAlpha = a;
+          g.lineWidth = 3 * k;
           g.beginPath(); g.arc(pr.x, pr.y, rr, -Math.PI / 2, -Math.PI / 2 + s.lock.t * TAU); g.stroke();
         } else {
           // locked: a closed ring with three turning teeth
-          g.lineWidth = 2.4;
+          g.lineWidth = 2.4 * k;
           g.beginPath(); g.arc(pr.x, pr.y, rr, 0, TAU); g.stroke();
           const spin = still ? 0 : now * 2.4;
-          g.lineWidth = 3.4;
+          g.lineWidth = 3.4 * k;
           for (let i = 0; i < 3; i++) {
             const a = spin + i * TAU / 3;
-            g.beginPath(); g.arc(pr.x, pr.y, rr + 6, a - 0.25, a + 0.25); g.stroke();
+            g.beginPath(); g.arc(pr.x, pr.y, rr + 6 * k, a - 0.25, a + 0.25); g.stroke();
           }
         }
       }
       if (pr.dist < 700) {
-        this._tag(g, locked && s.lock.locked ? `${e.name}  locked` : e.name, pr.x, pr.y - size - (locked ? 20 : 10), color);
+        // On phones only your target is named, and the ring's colour already says it's locked.
+        if (!compact) this._tag(g, locked && s.lock.locked ? `${e.name}  locked` : e.name, pr.x, pr.y - size - (locked ? 20 : 10), color);
+        else if (locked) this._tag(g, e.name, pr.x, pr.y - size - 14, color);
         // health as a curved arc under the brackets
         const hf = clamp(e.sim.hull / e.sim.p.hull, 0, 1);
         const hr = size + 5, a0 = Math.PI * 0.68, a1 = Math.PI * 0.32;
@@ -559,6 +571,8 @@ export class Hud {
         if (hf > 0.01) { g.beginPath(); g.arc(pr.x, pr.y, hr, a0 - (a0 - a1) * hf, a0); g.stroke(); }
       }
     }
+
+    g.globalAlpha = 1;
 
     if (race.battle) {
       // Off-screen rivals nearby: chevrons on the visor's edge.
