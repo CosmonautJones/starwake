@@ -18,6 +18,7 @@
 //   audio.has('bump')  // -> true when play('bump') is a known sound
 //   audio.useSamples(new SampleBank()); bank.fetchAll();  // recorded effects (decoded on unlock)
 //   audio.setSfxStyle('synth')  // back to the synthesized effects ('studio' = recorded)
+//   audio.useMusic(new MusicBank()); audio.setMusicStyle('studio')  // recorded menu/race tracks
 //   audio.play('gate');
 //   audio.play('laser', { volume: 0.6, pan: -0.3 });
 //   audio.play('explosion', { size: 0.8, distance: 0.2 });
@@ -157,6 +158,12 @@ const LV_OUTRO = { pad: 1, bass: 1, arp: 1 };
 /** Last-lap lead, per 16th: 0-2 = chord tones, 3-4 = the first two an octave up. */
 const LEAD_PAT = [0, 1, 2, 3, 2, 1, 2, 4, 0, 2, 1, 3, 4, 3, 2, 1];
 /** Finish cadence bVI - bVII - I in E: a win lands on E major, otherwise E minor. */
+// Equal-power crossfade curves for looping recorded music.
+/** Longest the recorded race track stays muffled waiting for Go (s); the countdown is 3 s. */
+const MUFFLE_MAX = 12;
+const XF_IN = new Float32Array(64).map((_, i) => Math.sin((i / 63) * Math.PI / 2));
+const XF_OUT = new Float32Array(64).map((_, i) => Math.cos((i / 63) * Math.PI / 2));
+
 const STING_WIN = [[60, 64, 67, 72], [62, 66, 69, 74], [64, 68, 71, 76, 83]];
 const STING_LOSE = [[60, 64, 67, 72], [62, 66, 69, 74], [64, 67, 71, 76]];
 
@@ -193,6 +200,10 @@ export class AudioEngine {
     // Recorded sound effects (SampleBank) and whether to use them.
     this._bank = (opts && opts.samples) || null;
     this._studio = true;
+    // Recorded music (MusicBank) and whether to use it; synthesized tracks are the fallback.
+    this._mbank = (opts && opts.music) || null;
+    this._studioMusic = true;
+    this._pending = null; // kind waiting for its recording to decode before it starts
     if (opts && opts.context) {
       this.ctx = opts.context;
       this._offline = true;
@@ -339,6 +350,53 @@ export class AudioEngine {
     this._applyVolumes(now, 0.01);
     this._buildEngine();
     if (this._bank) this._bank.decode(ctx);
+    if (this._mbank) this._preloadMusic();
+  }
+
+  // -------------------------------------------------------------------------
+  // Recorded music
+
+  /** Use a MusicBank's recordings for the menu and race tracks. */
+  useMusic(bank) {
+    this._mbank = bank || null;
+    if (this._mbank && this.ctx) this._preloadMusic();
+  }
+
+  /** 'studio' (recorded, the default) or 'synth' (the adaptive synthesized tracks). */
+  setMusicStyle(style) {
+    const on = style !== 'synth';
+    if (on === this._studioMusic) return;
+    this._studioMusic = on;
+    if (on && this._mbank && this.ctx) this._preloadMusic();
+    // Switch what's playing now.
+    if (this.ctx && this._musicWanted) {
+      const k = this._musicWanted;
+      this._musicWanted = null;
+      this.music(k);
+    }
+  }
+
+  /** True when `kind` will play from a recording (studio style and a usable file). */
+  _recMusic(kind) {
+    return !!(this._studioMusic && this._mbank && this._mbank.manifest[kind] && !this._mbank.failed.has(kind));
+  }
+
+  /** Menu theme first (it plays first), then the race track, one after the other. */
+  _preloadMusic() {
+    const b = this._mbank;
+    if (!b || !this._studioMusic || !this.ctx) return; // loads are cached, so repeat calls are free
+    const ctx = this.ctx;
+    b.load(ctx, 'menu').then(() => b.load(ctx, 'race'));
+  }
+
+  /**
+   * Resolves once the race track is decoded (or failed), or after `timeoutMs`. Never rejects.
+   * The race start waits on this with the shader warm-up, so the track is ready on Go.
+   */
+  musicReady(kind = 'race', timeoutMs = 2500) {
+    if (!this._recMusic(kind) || !this.ctx) return Promise.resolve(false);
+    const done = this._mbank.load(this.ctx, kind);
+    return Promise.race([done, new Promise((res) => setTimeout(() => res(false), timeoutMs))]);
   }
 
   // -------------------------------------------------------------------------
@@ -1632,6 +1690,7 @@ export class AudioEngine {
       this._fadeTrack(this._current, t);
       this._current = null;
     }
+    this._pending = null;
     if (k) this._startTrack(k);
   }
 
@@ -1658,6 +1717,27 @@ export class AudioEngine {
    *                While it is audible, play('finish') is skipped so the two don't clash.
    */
   musicCue(cue, o = {}) {
+    const rec = this._current && this._current.recorded && this._current.kind === 'race' ? this._current : null;
+    if (rec && this.ctx) {
+      // Recorded race track: muffled under the countdown, opening up on Go.
+      const t = this.ctx.currentTime;
+      const f = rec.lp.frequency;
+      if (cue === 'intro' || cue === 'countdown') {
+        this._rmPhase = 'countdown';
+        f.cancelScheduledValues(t);
+        f.setTargetAtTime(900, t, 0.3);
+        rec.mufAt = t;
+      } else if (cue === 'go') {
+        this._rmPhase = 'racing';
+        rec.mufAt = null;
+        f.cancelScheduledValues(t);
+        f.setValueAtTime(f.value, t);
+        f.exponentialRampToValueAtTime(20000, t + 0.6);
+      } else if (cue === 'finish') {
+        this._rmPhase = 'finish';
+      }
+      return;
+    }
     const tr = this._current && this._current.kind === 'race' && this._current.L ? this._current : null;
     const live = !!this.ctx && this._live();
     const now = this.ctx ? this.ctx.currentTime : 0;
@@ -1726,6 +1806,8 @@ export class AudioEngine {
   musicDebug() {
     const tr = this._current;
     const o = { track: tr ? tr.kind : null, phase: this._rmPhase, voices: this._voices, want: { ...this._rm } };
+    if (tr && tr.recorded) Object.assign(o, { recorded: true, loop: tr.loop, passes: tr.segs.length });
+    else if (!tr && this._pending) o.loading = this._pending;
     if (tr && tr.L) {
       const lv = {};
       for (const name of LAYERS) lv[name] = Math.round(tr.sent[name] * 100) / 100;
@@ -1745,6 +1827,105 @@ export class AudioEngine {
   }
 
   _startTrack(kind) {
+    if (this._recMusic(kind)) {
+      const b = this._mbank;
+      if (b.ready(kind)) return this._startRecorded(kind);
+      // Not decoded yet: wait for it (a moment of silence beats a synth track that is swapped
+      // out seconds later). If it can't load, the synthesized track plays instead.
+      this._pending = kind;
+      b.load(this.ctx, kind).then((ok) => {
+        if (this._pending !== kind || this._musicWanted !== kind || this._current) return;
+        this._pending = null;
+        if (ok && this._recMusic(kind)) this._startRecorded(kind);
+        else this._startSynth(kind);
+      });
+      return;
+    }
+    this._startSynth(kind);
+  }
+
+  /**
+   * A recorded track: the decoded file plays from its loop start and is re-queued shortly
+   * before each pass ends, the two overlapping for an equal-power crossfade (see music.js).
+   */
+  _startRecorded(kind) {
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const def = this._mbank.manifest[kind];
+    const tr = {
+      kind,
+      recorded: true,
+      buf: this._mbank.buffers[kind],
+      loop: this._mbank.loops[kind],
+      out: ctx.createGain(),
+      send: ctx.createGain(), // unused (no echo on recordings); kept so fades treat tracks alike
+      lp: ctx.createBiquadFilter(),
+      segs: [],
+      nextAt: t + 0.05,
+      first: true,
+      stopAt: Infinity,
+      dead: false,
+    };
+    tr.lp.type = 'lowpass';
+    tr.lp.frequency.value = 20000;
+    tr.lp.Q.value = 0.5;
+    tr.lp.connect(tr.out);
+    tr.out.gain.setValueAtTime(SILENT, t);
+    tr.out.gain.setTargetAtTime((def && def.gain) || 1, t, kind === 'race' ? 0.25 : 0.6);
+    tr.out.connect(this.musicBus);
+    // A race track that starts before Go sits muffled under the countdown, then opens on Go.
+    if (kind === 'race' && this._rmPhase === 'countdown') { tr.lp.frequency.value = 900; tr.mufAt = t; }
+    this._tracks.push(tr);
+    this._current = tr;
+    this._recQueue(tr, t);
+    if (!this._timer) this._timer = setInterval(() => this._schedule(), 25);
+  }
+
+  /** Queue the next pass of a recorded track when its start is near. */
+  _recQueue(tr, now) {
+    if (tr.dead || now + 0.3 < tr.nextAt || tr.nextAt >= tr.stopAt) return;
+    const ctx = this.ctx;
+    const { start, end, xfade } = tr.loop;
+    const at = Math.max(tr.nextAt, now + 0.01);
+    const len = end - start;
+    const src = ctx.createBufferSource();
+    src.buffer = tr.buf;
+    const g = ctx.createGain();
+    src.connect(g);
+    g.connect(tr.lp);
+    if (tr.first) g.gain.setValueAtTime(1, at);
+    else g.gain.setValueCurveAtTime(XF_IN, at, xfade);
+    const prev = tr.segs[tr.segs.length - 1];
+    if (prev) {
+      try {
+        prev.g.gain.cancelScheduledValues(at);
+        prev.g.gain.setValueCurveAtTime(XF_OUT, at, xfade);
+        prev.src.stop(at + xfade + 0.02);
+      } catch (e) {
+        /* already stopped */
+      }
+    }
+    try {
+      src.start(at, start);
+    } catch (e) {
+      return;
+    }
+    src.onended = () => {
+      try {
+        src.disconnect();
+        g.disconnect();
+      } catch (e) {
+        /* ignore */
+      }
+      const i = tr.segs.findIndex((s) => s.src === src);
+      if (i >= 0) tr.segs.splice(i, 1);
+    };
+    tr.segs.push({ src, g });
+    tr.first = false;
+    tr.nextAt = at + len - xfade;
+  }
+
+  _startSynth(kind) {
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const def = kind === 'race' ? RACE : MENU;
@@ -1882,6 +2063,16 @@ export class AudioEngine {
         this._tracks.splice(i, 1);
         continue;
       }
+      if (tr.recorded) {
+        // Safety net: never leave the race track muffled if Go somehow never arrives.
+        if (tr.mufAt != null && now - tr.mufAt > MUFFLE_MAX) {
+          tr.mufAt = null;
+          tr.lp.frequency.cancelScheduledValues(now);
+          tr.lp.frequency.setTargetAtTime(20000, now, 0.3);
+        }
+        this._recQueue(tr, now);
+        continue;
+      }
       // Tab was throttled/hidden: resync instead of bursting a backlog.
       if (tr.next < now - 0.05) tr.next = now + 0.02;
       while (tr.next < horizon && tr.next < tr.stopAt) {
@@ -1910,6 +2101,24 @@ export class AudioEngine {
 
   _retire(tr) {
     tr.dead = true;
+    if (tr.recorded) {
+      for (const s of tr.segs) {
+        try {
+          s.src.stop();
+        } catch (e) {
+          /* ignore */
+        }
+      }
+      setTimeout(() => {
+        try {
+          tr.lp.disconnect();
+          tr.out.disconnect();
+        } catch (e) {
+          /* ignore */
+        }
+      }, 200);
+      return;
+    }
     // Let any note tails ring out (they're inaudible), then drop the track nodes.
     setTimeout(() => {
       try {

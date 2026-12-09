@@ -159,7 +159,8 @@ vendor/three/         Three.js r187 (MIT) + bloom post-processing addons
 - **Arcade flight model.** The cursor commands pitch and yaw rates, and roll is manual. "Flight assist" swings the velocity vector onto the nose at a rate set by the craft's grip, and turns most sideways speed back into forward speed (never more than you had), so light craft carve and heavy ones slide. Throttle sets a target speed. Physics run at a fixed 120 Hz.
 - **The wormhole** is a tube round the course spline whose radius varies along the lap (pinches narrow it through stations and tight bends). Each physics step finds the ship's place on the line by hill-climbing from the last one, capped at how far the ship could have flown, pushes it back inside the wall, and counts progress as distance along the line, so laps, positions and gates need no checkpoints. The cap is what lets Helix Braid pass within metres of itself: courses declare their intentional close passes (`crossings`) and split channels (`splits`), and the course check still fails accidental ones.
 - **The daily run** is generated from the date with a seeded RNG (no `Math.sin`, so every browser gets identical control points), checked with the same rules as the built-in courses, and re-seeded until it passes.
-- **Adaptive music.** The race track is a step sequencer of nine layers on their own gains. Intensity (speed, boost, supersonic, rival gap) fades layers and opens a filter; last lap, leading and finish change the arrangement on bar lines, supersonic on beats.
+- **Music.** By default the menus and races play two recorded tracks (`assets/music/`, made with ElevenLabs). Each loops with an equal-power crossfade from a point the game finds itself (past the silent lead-in, before the fade-out, on a whole bar for the race track), the race track is muffled under the countdown and opens on Go, and big explosions dip the music a little. Loading never touches a frame: the menu theme decodes when the audio unlocks, the race track right after, and a race start waits for it with the shader warm-up. Settings > Sound > Music style (or `?music=synth`) switches to the adaptive synthesized music, which also plays when a file is missing.
+- **Adaptive music.** The synthesized race track is a step sequencer of nine layers on their own gains. Intensity (speed, boost, supersonic, rival gap) fades layers and opens a filter; last lap, leading and finish change the arrangement on bar lines, supersonic on beats.
 - **Set-pieces** are cosmetic and local too: each client times its own off the ship it is watching (js/flight/setpieces.js for the timing, js/space/setpieceView.js for the look), and they only play with props outside the tube wall, so physics and multiplayer never see them.
 - **Ghosts and replays** are cosmetic and local: ghosts are stored compactly (about 12 KB per minute, 320 KB budget), and replays read a 7-second rolling buffer of every ship, so the shared simulation is never paused or slowed in multiplayer.
 - **Medal times** come from the course itself (length, obstacle density and bend load), calibrated against AI runs, so they work for generated courses too.
@@ -168,7 +169,7 @@ vendor/three/         Three.js r187 (MIT) + bloom post-processing addons
 - **Hazards** are deterministic where they can be: plasmoids follow seeded paths, so every client draws the same ones without sync. Vesk drones are simulated by one client (solo, or the multiplayer host) and sent to the others 10 times a second.
 - **Demolitions are decided by the victim's game**, like laser hits: the rammer must be supersonic, closing fast and heading into the victim.
 - **Destruction**: wrecked ships and broken rocks split into real tumbling chunks of their own mesh, which bounce off the tunnel wall and fade.
-- **Everything is generated in code**: sky, planets, asteroids, props, craft and audio. The game ships no textures, models or sound files.
+- **Everything is generated in code**: sky, planets, asteroids, props and craft. The game ships no textures or models. The only files it loads are the recorded effects and music in `assets/`, and each has a synthesized fallback.
 
 ## Checks and debugging
 
@@ -187,6 +188,7 @@ node tools/player-sim.mjs            # rough-human pilots with and without assis
 node tools/hazard-sim.mjs            # hazards: drones fight, plasmoids are identical on every client
 node tools/test-net.mjs              # multiplayer: both transports, relay server, error paths
 node tools/bench-sim.mjs             # benchmark stats, dynamic resolution controller, GPU timer
+node tools/music-sim.mjs             # recorded music: loop points, crossfades, countdown filter, fallbacks
 npm test                             # all of the above together
 ```
 
