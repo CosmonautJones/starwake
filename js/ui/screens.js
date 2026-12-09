@@ -316,6 +316,7 @@ export class Screens {
             ${slider('masterVol', 'Master', s.masterVol)}
             ${slider('sfxVol', 'Effects', s.sfxVol)}
             ${slider('musicVol', 'Music', s.musicVol)}
+            <div class="field"><span>Effects style</span><div class="seg" data-k="sfxStyle">${[['studio', 'Studio'], ['synth', 'Synth']].map(([v, l]) => `<button data-v="${v}" class="${(s.sfxStyle || 'studio') === v ? 'is-on' : ''}">${l}</button>`).join('')}</div><small class="field-note">Studio plays recorded effects for lasers, hits, explosions, boosts and impacts. Synth plays the original synthesized ones.</small></div>
           </div>
           <div class="panel">
             <h3>Graphics</h3>

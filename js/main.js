@@ -15,6 +15,7 @@ import { storage } from './core/storage.js';
 import { VERSION, BUILT, versionLabel } from './version.js';
 import { loadCareer, recordRun, RunTracker } from './core/career.js';
 import { AudioEngine } from './core/audio.js';
+import { SampleBank } from './core/samples.js';
 import { Input } from './core/input.js';
 import { RaceFeel } from './core/feel.js';
 import { mulberry32, randomId, $ } from './core/util.js';
@@ -53,6 +54,10 @@ class App {
 
     this._initRenderer();
     this.audio = new AudioEngine();
+    // Recorded effects: download now, decode when the audio unlocks, long before the first race.
+    this.sfxBank = new SampleBank();
+    this.sfxBank.fetchAll();
+    this.audio.useSamples(this.sfxBank);
     this.input = new Input(window);
     this.input.setOptions({ sensitivity: this.settings.mouseSens, invertY: this.settings.invertY, rumble: this.settings.rumble !== false });
     this.touch = new TouchControls(this); // phones: thumb stick + buttons (does nothing elsewhere)
@@ -168,6 +173,9 @@ class App {
   applyAudioSettings() {
     const s = this.settings;
     this.audio.setVolumes({ master: s.masterVol, sfx: s.sfxVol, music: s.musicVol });
+    // ?sfx=synth (or studio) overrides the setting, for quick A/B listening.
+    const forced = params.get('sfx');
+    this.audio.setSfxStyle(forced === 'synth' || forced === 'studio' ? forced : s.sfxStyle || 'studio');
   }
 
   saveSettings(patch) {
@@ -413,7 +421,9 @@ class App {
       this.screens.show('error', { message: `Couldn't load the ${battle ? 'arena' : 'course'}: ${err.message}` });
       return;
     }
-    this._prewarm = await this.prewarmStage(this.race);
+    // Decode the recorded effects alongside the shader warm-up (capped, so a slow download never holds the start).
+    const [prewarm] = await Promise.all([this.prewarmStage(this.race), this.audio.samplesReady(1500)]);
+    this._prewarm = prewarm;
     if (mode === 'multi' && !this.net) return; // dropped while warming up
     this.run = new RunTracker(); // career: laps, clean laps, demolitions for the results
     this.hud = new Hud(this.hudRoot, this.race);
