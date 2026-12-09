@@ -42,6 +42,13 @@ export const DRIFT = {
   kickSpeed: 0.2,  // extra top speed at a full kick
   kickAccel: 2.6,  // extra acceleration (x craft accel) at a full kick
 };
+// Race only: a racer just back from a wreck gets a few seconds where the AI hold their fire and
+// lasers and missiles hit at a fraction, so one bad moment doesn't turn into a chain of wrecks.
+export const COMEBACK = { time: 8, weaponScale: 0.5 };
+// Race only: weapons hit for this share of their battle damage.
+export const RACE_DAMAGE = { laser: 0.75, missile: 0.75 };
+// Shields come back after this many seconds without damage, at this rate (per second).
+export const SHIELD_REGEN = { race: { delay: 2, rate: 18 }, battle: { delay: 2.6, rate: 14 } };
 export const DRAFT = { build: 1.1, decay: 0.75, speed: 0.1, accel: 0.6 };
 
 /** Shared stick curve: fine control near the centre, full rate at the edge. */
@@ -91,6 +98,7 @@ export class ShipSim {
     this.stun = 0;
     this.stunGuard = 0;   // after a stun ends, a short window where nothing stuns again
     this.ghost = 0;
+    this.comeback = 0;    // race only: seconds after a respawn where AI hold fire and weapons hit softer
     this.supersonic = false;
     this.dodgeT = 0;      // > 0 while dodging (lasers deflect)
     this.dodgeDir = 0;
@@ -154,6 +162,7 @@ export class ShipSim {
     if (this.stun > 0.6) this.stun = 0.6;
     if (this.stun > 0) { this.stun -= dt; if (this.stun <= 0) this.stunGuard = 1; }
     if (this.ghost > 0) this.ghost -= dt;
+    if (this.comeback > 0) this.comeback = Math.max(0, this.comeback - dt);
     if (this.dodgeT > 0) this.dodgeT -= dt;
     if (this.dodgeCd > 0) this.dodgeCd -= dt;
     if (this.fireCd > 0) this.fireCd -= dt;
@@ -161,7 +170,7 @@ export class ShipSim {
 
     // Shields recharge after a short delay without damage.
     if (this.shieldDelay > 0) this.shieldDelay -= dt;
-    else this.shield = Math.min(p.shield, this.shield + 14 * dt);
+    else this.shield = Math.min(p.shield, this.shield + SHIELD_REGEN[this.battle ? 'battle' : 'race'].rate * dt);
 
     // Laser heat.
     this.heat = Math.max(0, this.heat - (this.overheated ? 0.32 : 0.5) * dt);
@@ -457,8 +466,10 @@ export class ShipSim {
     // A dodge (barrel roll) deflects lasers.
     if (kind === 'laser' && this.dodgeT > 0.05) { this.events.push({ type: 'deflect' }); return false; }
     this.lastKind = kind;
-    const a = amount * (kind === 'collision' ? 1 : 1 - this.p.armor * 0.25);
-    this.shieldDelay = 2.6;
+    let a = amount * (kind === 'collision' ? 1 : 1 - this.p.armor * 0.25);
+    if (this.comeback > 0 && (kind === 'laser' || kind === 'missile')) a *= COMEBACK.weaponScale;
+    if (!this.battle && RACE_DAMAGE[kind]) a *= RACE_DAMAGE[kind];
+    this.shieldDelay = SHIELD_REGEN[this.battle ? 'battle' : 'race'].delay;
     let rest = a;
     if (this.shield > 0) {
       const s = Math.min(this.shield, rest);
@@ -516,6 +527,7 @@ export class ShipSim {
     this.hull = this.p.hull;
     this.shield = this.p.shield;
     this.ghost = this.battle ? 2.6 : 2.2;
+    this.comeback = this.battle ? 0 : COMEBACK.time;
     this.stun = 0;
     this.stunGuard = 0;
     this.supersonic = false;
